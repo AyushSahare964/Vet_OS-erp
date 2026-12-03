@@ -45,6 +45,8 @@ export const getPatient360Fn = createServerFn({ method: "GET" })
     }).lean()) as any;
 
     let ownerDoc: any = null;
+    /** True when the record being opened is a client/owner account, not a real pet. */
+    let isClientProfile = false;
 
     if (!pet) {
       // 1. Support OTC Walk-in / Retail Counter sales
@@ -106,23 +108,21 @@ export const getPatient360Fn = createServerFn({ method: "GET" })
       }).lean()) as any;
 
       if (ownerDoc) {
-        const ownerPets = await Pet.find({ ownerId: ownerDoc.ownerId }).lean();
-        if (ownerPets.length > 0) {
-          pet = ownerPets[0];
-        } else {
-          pet = {
-            petId: ownerDoc.ownerId,
-            name: `${ownerDoc.name} (Client Profile)`,
-            species: "Client Account",
-            breed: "Registered Owner",
-            gender: ownerDoc.gender || "N/A",
-            age: "Client",
-            ownerId: ownerDoc.ownerId,
-            ownerName: ownerDoc.name,
-            ownerPhone: ownerDoc.phone,
-            status: ownerDoc.status || "Active",
-          };
-        }
+        // An owner/client id (or phone) always opens that client's own profile, with their
+        // pets listed on it — it never silently opens one of their pets instead.
+        isClientProfile = true;
+        pet = {
+          petId: ownerDoc.ownerId,
+          name: `${ownerDoc.name} (Client Profile)`,
+          species: "Client Account",
+          breed: "Registered Owner",
+          gender: ownerDoc.gender || "N/A",
+          age: "Client",
+          ownerId: ownerDoc.ownerId,
+          ownerName: ownerDoc.name,
+          ownerPhone: ownerDoc.phone,
+          status: ownerDoc.status || "Active",
+        };
       }
 
       // 3. Support searching or clicking an invoiceNo or visitId
@@ -232,7 +232,7 @@ export const getPatient360Fn = createServerFn({ method: "GET" })
 
     const keys = Object.keys(sections) as (keyof typeof sections)[];
     const settled = await Promise.allSettled(keys.map((k) => sections[k]()));
-    const result: Record<string, unknown> = { pet };
+    const result: Record<string, unknown> = { pet, isClientProfile };
     const errors: Record<string, string> = {};
     settled.forEach((s, i) => {
       const key = keys[i]!;

@@ -240,10 +240,11 @@ export const searchMasterFn = createServerFn({ method: "GET" })
 
         for (const o of owners) {
           const linkedPets = ownerPetsMap.get(o.ownerId) || [];
-          const firstPet = linkedPets[0];
           petResults.push({
             key: `owner-${o.ownerId}`,
-            petId: firstPet?.petId || o.ownerId,
+            // Always the owner's own id: choosing a client opens that client's profile,
+            // never one of their pets. The pets are listed on the profile itself.
+            petId: o.ownerId,
             icon: "paw",
             title: o.name,
             sub: `Client (${o.phone || "No phone"}) · Pets: ${
