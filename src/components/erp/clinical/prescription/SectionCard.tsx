@@ -119,7 +119,7 @@ export function SectionCard({
 
         {/* Action Controls & Status Chip */}
         <div className="flex items-center gap-2 shrink-0">
-          {renderStatusBadge()}
+          {onSave && renderStatusBadge()}
 
           {onSave && !isLocked && (
             <Button

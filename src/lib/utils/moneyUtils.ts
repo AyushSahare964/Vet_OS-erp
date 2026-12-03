@@ -73,6 +73,48 @@ export function calcLineItem(params: {
 }
 
 /**
+ * Summary rows for a saved bill: subtotal − discount (+ GST + other) = preRound,
+ * preRound + roundOff = totalAmount.
+ *
+ * `billDiscount` is not enough on its own: billing screens store either the
+ * overall discount only or the sum of line discounts, so it is derived from the totals.
+ */
+export function billBreakdown(bill: any) {
+  const n = (v: unknown) => Number(v) || 0;
+  const roundOff = n(bill.roundOff);
+  const preRound = subMoney(n(bill.totalAmount), roundOff);
+  const gst = n(bill.gstAmount);
+  const billDiscount = n(bill.billDiscount);
+  const lineDiscount = (bill.items || []).reduce(
+    (sum: number, it: any) =>
+      addMoney(
+        sum,
+        n(it.discountAmount) ||
+          calcLineItem({
+            quantity: n(it.quantity) || 1,
+            unitPrice: n(it.unitPrice),
+            discountType: it.discountType || "percentage",
+            discountValue: n(it.discountValue) || n(it.discountPercent),
+            gstRate: 0,
+            applyGst: false,
+          }).discountAmount,
+      ),
+    0,
+  );
+  const stored = Math.max(billDiscount, lineDiscount);
+  const subtotal = roundMoney(n(bill.subtotal) || preRound + stored - gst);
+  // Imported bills have GST already inside the line prices.
+  const gstInclusive = gst > 0 && Math.abs(subtotal - billDiscount - preRound) < 0.011;
+  const discount = gstInclusive
+    ? billDiscount
+    : roundMoney(Math.max(stored, subtotal + gst - preRound));
+  // Anything not stored as its own field (e.g. shipping).
+  const other = roundMoney(preRound - subtotal + discount - (gstInclusive ? 0 : gst));
+
+  return { subtotal, discount, other, preRound, roundOff };
+}
+
+/**
  * Validate a discount value before accepting it.
  * Returns an error string or null if valid.
  */
@@ -135,4 +177,140 @@ export function calcBillSummary(
   const roundOff = roundMoney(roundedTotal - exactTotal);
 
   return { subtotal, totalGst, exactTotal, roundedTotal, roundOff };
+}
+
+/**
+ * Re-price lines so they add up to `total`, keeping their relative shares
+ * (even split when all are unpriced). Unit prices are left unrounded so each
+ * line's rounded amount, and therefore the sum, is exact.
+ */
+export function distributeTotal<T extends { quantity: number; unitPrice: number }>(lines: T[], total: number): T[] {
+  const qty = (l: T) => Number(l.quantity) || 1;
+  const old = lines.map((l) => qty(l) * (Number(l.unitPrice) || 0));
+  const oldSum = old.reduce((a, b) => a + b, 0);
+  let left = roundMoney(total);
+  return lines.map((l, i) => {
+    const share =
+      i === lines.length - 1 ? left : Math.min(left, roundMoney(total * (oldSum > 0 ? old[i]! / oldSum : 1 / lines.length)));
+    left = subMoney(left, share);
+    return { ...l, unitPrice: share / qty(l) };
+  });
+}
+
+/**
+ * Patient-facing bills: merge all injection rows into one row that lists the
+ * names and only the combined amount, never per-item prices.
+ */
+export function groupInjectableRows<
+  R extends {
+    item: any;
+    qty: number;
+    unitPrice: number;
+    discountAmount: number;
+    discPercent: number;
+    taxableAmt: number;
+    gstRate: number;
+    gstAmt: number;
+    finalAmt: number;
+  },
+>(rows: R[]) {
+  const injections = rows.filter((r) => r.item.rxSection === "INJECTABLE");
+  if (injections.length === 0) return rows.map((r) => ({ ...r, grouped: false }));
+  const sum = (pick: (r: R) => number) => injections.reduce((t, r) => addMoney(t, pick(r)), 0);
+  const same = (pick: (r: R) => number) => (injections.every((r) => pick(r) === pick(injections[0]!)) ? pick(injections[0]!) : 0);
+  const merged = {
+    ...injections[0]!,
+    item: {
+      name: injections.map((r) => r.item.name).join("\n"),
+      qtyLines: injections.map((r) => r.qty).join("\n"),
+      lineType: "Injections",
+    },
+    discountAmount: sum((r) => r.discountAmount),
+    discPercent: same((r) => r.discPercent),
+    taxableAmt: sum((r) => r.taxableAmt),
+    gstRate: same((r) => r.gstRate),
+    gstAmt: sum((r) => r.gstAmt),
+    finalAmt: sum((r) => r.finalAmt),
+    grouped: true,
+  };
+  return rows.flatMap((r) =>
+    r === injections[0] ? [merged] : r.item.rxSection === "INJECTABLE" ? [] : [{ ...r, grouped: false }],
+  );
+}
+
+/** The bill-level part of a saved `billDiscount` (which also includes line discounts). */
+export function savedOverallDiscount(bill: any): number {
+  const lineDiscount = (bill?.items || []).reduce(
+    (sum: number, it: any) =>
+      addMoney(
+        sum,
+        calcLineItem({
+          quantity: Number(it.quantity) || 1,
+          unitPrice: Number(it.unitPrice) || 0,
+          discountType: it.discountType || "percentage",
+          discountValue: Number(it.discountValue ?? it.discountPercent) || 0,
+          gstRate: 0,
+          applyGst: false,
+        }).discountAmount,
+      ),
+    0,
+  );
+  return Math.max(0, subMoney(Number(bill?.billDiscount) || 0, lineDiscount));
+}
+
+/**
+ * One discount for a group of lines: a percentage applies to each line; a ₹ amount
+ * is split by line value (capped at the group's value).
+ */
+export function discountGroup<T extends { quantity: number; unitPrice: number }>(
+  lines: T[],
+  value: number,
+  type: "percentage" | "fixed",
+) {
+  const bases = lines.map((l) => mulMoney(Number(l.quantity) || 1, Number(l.unitPrice) || 0));
+  const max = type === "percentage" ? 100 : bases.reduce(addMoney, 0);
+  const capped = Math.min(max, Math.max(0, value || 0));
+  const shares =
+    type === "fixed"
+      ? distributeTotal(bases.map((b) => ({ quantity: 1, unitPrice: b })), capped).map((s) => s.unitPrice)
+      : bases.map(() => capped);
+  return lines.map((l, i) => ({
+    ...l,
+    discountType: type,
+    discountValue: shares[i]!,
+    discountPercent: type === "percentage" ? capped : 0,
+  }));
+}
+
+/** Injection quantities: whole or half only (0.5, 1, 1.5 …). */
+export function isHalfStep(qty: number): boolean {
+  return qty > 0 && Number.isInteger(qty * 2);
+}
+
+export interface CashEntry {
+  direction: "IN" | "OUT";
+  mode: string;
+  amount: number;
+  label: string;
+}
+
+/** Day-end tally: money in by mode, and the cash that left the drawer. Credit ("Account Due") is not money. */
+export function tallyDayCash(entries: CashEntry[]) {
+  const totals = { cash: 0, upi: 0, card: 0, other: 0, totalIn: 0, cashOut: 0 };
+  const paidOut: { label: string; amount: number }[] = [];
+  for (const e of entries) {
+    const mode = String(e.mode || "").toUpperCase();
+    const amount = Number(e.amount) || 0;
+    if (!amount || mode === "ACCOUNT DUE") continue;
+    if (e.direction === "OUT") {
+      if (mode !== "CASH") continue;
+      totals.cashOut = addMoney(totals.cashOut, amount);
+      paidOut.push({ label: e.label, amount });
+      continue;
+    }
+    const key = mode === "CASH" ? "cash" : mode === "UPI" || mode === "WALLET" ? "upi" : mode === "CARD" ? "card" : "other";
+    totals[key] = addMoney(totals[key], amount);
+    totals.totalIn = addMoney(totals.totalIn, amount);
+  }
+  return { ...totals, paidOut };
 }

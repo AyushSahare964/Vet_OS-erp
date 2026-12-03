@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, type ReactNode } from "react";
+import { suggestPackagingFn } from "@/lib/mongodb/serverFns/packagingSuggest";
 import { X, PackagePlus, Save, Pill, Syringe, Bone, Tag, Package, Plus, Trash2, type LucideIcon, Layers, IndianRupee, Calendar, PackageCheck, Sparkles, ChevronDown } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -115,6 +116,9 @@ const CATEGORIES: { type: ProductType; label: string; category: string; Icon: Lu
   { type: "CONSUMABLE", label: "Consumables", category: "Consumable", Icon: Package, activeClass: "border-violet-500 bg-violet-50 text-violet-800 dark:bg-violet-950/60 dark:text-violet-200 dark:border-violet-600 shadow-xs ring-1 ring-violet-500/20" },
 ];
 
+/** Every unit the packaging pickers offer, for checking a suggested packing. */
+const ALL_UNITS = [...new Set([...UNIT_SUGGESTIONS, ...INJ_PURCHASE, ...INJ_MIDDLE, ...INJ_BASE])];
+
 /** Auto HSN + GST suggestion */
 export function suggestHsn(type: ProductType, text: string): { hsn: string; gst: number } {
   const t = text.toLowerCase();
@@ -166,8 +170,8 @@ function Combo({
 }) {
   const [open, setOpen] = useState(false);
   const q = value.trim().toLowerCase();
-  const list = q ? options.filter((o) => o.toLowerCase().includes(q)) : options;
   const isExactMatch = options.some((o) => o.toLowerCase() === q);
+  const list = q && !isExactMatch ? options.filter((o) => o.toLowerCase().includes(q)) : options;
   const showCustomOption = q.length > 0 && !isExactMatch;
 
   return (
@@ -591,6 +595,33 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
     }
   };
 
+  const [suggesting, setSuggesting] = useState(false);
+  const suggestPacking = async () => {
+    if (!name.trim()) {
+      toast.error("Enter the item name first.");
+      return;
+    }
+    setSuggesting(true);
+    try {
+      const x = await suggestPackagingFn({
+        data: { name: name.trim(), itemType: type, dosageForm, purchaseUnit: pkg.purchaseUnit.trim(), units: ALL_UNITS },
+      });
+      setPkg({
+        purchaseUnit: pkg.purchaseUnit.trim() || x.purchaseUnit,
+        hasInter: Boolean(x.middleUnit),
+        interUnit: x.middleUnit,
+        baseUnit: x.baseUnit,
+        perPurchase: x.perPurchase ? String(x.perPurchase) : "",
+        basePerInter: x.basePerMiddle ? String(x.basePerMiddle) : "",
+      });
+      toast.success("Packing suggested. Check the numbers against the actual pack before saving.");
+    } catch (err: any) {
+      toast.error(err?.message || "Could not get a suggestion.");
+    } finally {
+      setSuggesting(false);
+    }
+  };
+
   const sel = (
     v: string,
     on: (v: string) => void,
@@ -616,7 +647,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent
+      <DialogContent hideClose
         className="max-w-6xl w-[96vw] max-h-[96vh] overflow-y-auto p-0 gap-0 border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-2xl rounded-xl"
         aria-describedby="new-item-desc"
       >
@@ -681,16 +712,16 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
               <SectionCard title="Item" icon={Package}>
                 <div className="grid grid-cols-2 gap-2.5">
                   <FormField label="Item Name" required className="col-span-2">
-                    <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Examination Glove (Large), Gauze Swab 5x5, Syringe 2ml, Vicryl 1-0" className={cn(inputCls, "font-medium")} />
+                    <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter item name" className={cn(inputCls, "font-medium")} />
                   </FormField>
                   <FormField label="Category" className="col-span-2">
-                    <Combo value={subGroup} onChange={setSubGroup} options={CONSUMABLE_GROUPS} className={inputCls} placeholder="e.g. Gloves, Syringes & Needles, Sutures" />
+                    <Combo value={subGroup} onChange={setSubGroup} options={CONSUMABLE_GROUPS} className={inputCls} placeholder="Select or type a sub group" />
                   </FormField>
                   <FormField label="Brand / Make">
-                    <Input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="e.g. Surg, Soft, Ethicon" className={inputCls} />
+                    <Input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="Enter brand name" className={inputCls} />
                   </FormField>
                   <FormField label="Size (optional)">
-                    <Input value={cSize} onChange={(e) => setCSize(e.target.value)} placeholder="e.g. Large, 5x5, 2 ml, 1-0" className={inputCls} />
+                    <Input value={cSize} onChange={(e) => setCSize(e.target.value)} placeholder="Enter size" className={inputCls} />
                   </FormField>
                   <FormField label="Unit" required className="col-span-2">
                     <Combo
@@ -698,7 +729,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                       onChange={(v) => setP({ baseUnit: v, purchaseUnit: v, perPurchase: "1", hasInter: false, interUnit: "", basePerInter: "" })}
                       options={["Piece", "Pair", "Pack", "Box", "Roll", "Packet", "Bottle", "Strip", "Set"]}
                       className={inputCls}
-                      placeholder="Piece"
+                      placeholder="Select unit"
                     />
                   </FormField>
                 </div>
@@ -714,7 +745,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                     <Input type="number" min="0" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} placeholder="0" className={cn(inputCls, "font-mono")} />
                   </FormField>
                   <FormField label="Batch No.">
-                    <Input value={batchNo} onChange={(e) => setBatchNo(e.target.value)} placeholder="e.g. AAB286" className={inputCls} />
+                    <Input value={batchNo} onChange={(e) => setBatchNo(e.target.value)} placeholder="Enter batch number" className={inputCls} />
                   </FormField>
                   <FormField label="Expiry Date">
                     <DatePicker value={expiryDate} onChange={setExpiryDate} placeholder="Select expiry date" className={inputCls} showPresets={true} />
@@ -739,7 +770,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                     autoFocus
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Amoxicillin 250mg"
+                    placeholder="Enter item name"
                     className={cn(inputCls, "font-medium")}
                   />
                 </FormField>
@@ -747,7 +778,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                   <Input
                     value={genericName}
                     onChange={(e) => setGenericName(e.target.value)}
-                    placeholder={type === "INJECTION" ? "e.g. Ceftriaxone Sodium" : isRx ? "e.g. Amoxicillin Trihydrate" : "e.g. High protein food"}
+                    placeholder={type === "INJECTION" || isRx ? "Enter generic name" : "Enter description"}
                     className={inputCls}
                   />
                 </FormField>}
@@ -755,7 +786,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                   <Input
                     value={brand}
                     onChange={(e) => setBrand(e.target.value)}
-                    placeholder="e.g. Moxikind"
+                    placeholder="Enter brand name"
                     className={inputCls}
                   />
                 </FormField>
@@ -763,7 +794,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                   <Input
                     value={manufacturer}
                     onChange={(e) => setManufacturer(e.target.value)}
-                    placeholder="e.g. Mankind Pharma"
+                    placeholder="Enter manufacturer name"
                     className={inputCls}
                   />
                 </FormField>}
@@ -773,7 +804,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                     onChange={setSubGroup}
                     options={type === "INJECTION" ? INJECTION_GROUPS : SUB_GROUPS}
                     className={inputCls}
-                    placeholder={type === "INJECTION" ? "e.g. Antibiotic, Vaccine" : isRx ? "e.g. Antibiotics" : "e.g. Dog Food"}
+                    placeholder="Select or type a sub group"
                   />
                 </FormField>}
 
@@ -783,7 +814,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                       <Input
                         value={strength}
                         onChange={(e) => setStrength(e.target.value)}
-                        placeholder="e.g. 250mg"
+                        placeholder="Enter strength"
                         className={inputCls}
                       />
                     </FormField>
@@ -793,7 +824,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                         onChange={setDosageForm}
                         options={DOSAGE_FORMS}
                         className={inputCls}
-                        placeholder="e.g. Tablet, Syrup, Ointment"
+                        placeholder="Select dosage form"
                       />
                     </FormField>
                     <FormField label="Schedule" className="col-span-2">
@@ -808,7 +839,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                       <Input
                         value={strength}
                         onChange={(e) => setStrength(e.target.value)}
-                        placeholder="e.g. 20mg/ml"
+                        placeholder="Enter concentration"
                         className={inputCls}
                       />
                     </FormField>
@@ -816,7 +847,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                       {sel(route, setRoute, INJ_ROUTES, "Select route...")}
                     </FormField>
                     <FormField label="Vial / Ampoule Size">
-                      <Input value={vialSize} onChange={(e) => setVialSize(e.target.value)} placeholder="e.g. 10 ml" className={inputCls} />
+                      <Input value={vialSize} onChange={(e) => setVialSize(e.target.value)} placeholder="Enter vial size" className={inputCls} />
                     </FormField>
                     <FormField label="Schedule">
                       {sel(schedule, setSchedule, ["Schedule H", "Schedule H1", "Schedule X", "OTC"], "Select schedule...")}
@@ -842,10 +873,10 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                 {type === "ACCESSORY" && (
                   <>
                     <FormField label="Accessory Type" className="col-span-2">
-                      <Combo value={accessoryType} onChange={setAccessoryType} options={ACCESSORY_GROUPS} className={inputCls} placeholder="e.g. Collar, Bowl, Bed" />
+                      <Combo value={accessoryType} onChange={setAccessoryType} options={ACCESSORY_GROUPS} className={inputCls} placeholder="Select or type accessory type" />
                     </FormField>
                     <FormField label="Material (optional)" className="col-span-2">
-                      <Input value={material} onChange={(e) => setMaterial(e.target.value)} placeholder="e.g. Nylon, Leather, Cotton" className={inputCls} />
+                      <Input value={material} onChange={(e) => setMaterial(e.target.value)} placeholder="Enter material" className={inputCls} />
                     </FormField>
                   </>
                 )}
@@ -863,9 +894,18 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                       onChange={(v) => setP({ purchaseUnit: v })}
                       options={type === "INJECTION" ? INJ_PURCHASE : PURCHASE_OPTIONS}
                       className={inputCls}
-                      placeholder={type === "INJECTION" ? "e.g. Box of vials" : "e.g. Box, Pack"}
+                      placeholder="Select purchase unit"
                     />
                   </FormField>
+
+                  <button
+                    type="button"
+                    onClick={suggestPacking}
+                    disabled={suggesting}
+                    className="col-span-2 flex items-center justify-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/60 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-60 cursor-pointer"
+                  >
+                    {suggesting ? "Suggesting…" : "✨ Suggest packing from item name"}
+                  </button>
 
                   <div className="col-span-2 flex items-center gap-2 py-0.5">
                     <input
@@ -888,7 +928,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                           onChange={(v) => setP({ interUnit: v })}
                           options={type === "INJECTION" ? INJ_MIDDLE : unitsBelow(pkg.purchaseUnit, true)}
                           className={inputCls}
-                          placeholder="e.g. Strip"
+                          placeholder="Select middle unit"
                         />
                       </FormField>
                       <FormField
@@ -901,7 +941,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                         <Input
                           type="number"
                           min="1"
-                          placeholder="e.g. 10"
+                          placeholder="Enter quantity"
                           value={pkg.perPurchase}
                           onChange={(e) => setP({ perPurchase: e.target.value })}
                           className={cn(inputCls, "font-mono")}
@@ -914,7 +954,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                           onChange={(v) => setP({ baseUnit: v })}
                           options={type === "INJECTION" ? INJ_BASE : unitsBelow(pkg.interUnit || pkg.purchaseUnit)}
                           className={inputCls}
-                          placeholder="e.g. Tablet, Vial, Piece"
+                          placeholder="Select base unit"
                         />
                       </FormField>
                       <FormField
@@ -927,7 +967,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                         <Input
                           type="number"
                           min="1"
-                          placeholder="e.g. 10"
+                          placeholder="Enter quantity"
                           value={pkg.basePerInter}
                           onChange={(e) => setP({ basePerInter: e.target.value })}
                           className={cn(inputCls, "font-mono")}
@@ -942,7 +982,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                           onChange={(v) => setP({ baseUnit: v })}
                           options={type === "INJECTION" ? INJ_BASE : unitsBelow(pkg.purchaseUnit)}
                           className={inputCls}
-                          placeholder="e.g. Tablet, Vial, Piece"
+                          placeholder="Select base unit"
                         />
                       </FormField>
                       <FormField
@@ -955,7 +995,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                         <Input
                           type="number"
                           min="1"
-                          placeholder="e.g. 100"
+                          placeholder="Enter quantity"
                           value={pkg.perPurchase}
                           onChange={(e) => setP({ perPurchase: e.target.value })}
                           className={cn(inputCls, "font-mono")}
@@ -1021,7 +1061,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                     <Input
                       value={storageLocation}
                       onChange={(e) => setStorageLocation(e.target.value)}
-                      placeholder={type === "INJECTION" ? "e.g. Cold chain fridge, Shelf 2" : isRx ? "e.g. Rack A-1, Pharmacy" : "e.g. Retail Floor"}
+                      placeholder="Enter shelf or location"
                       className={inputCls}
                     />
                   </FormField>
@@ -1078,7 +1118,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                       <Input
                         value={hsn}
                         onChange={(e) => setHsn(e.target.value)}
-                        placeholder="e.g. 3004"
+                        placeholder="Enter HSN code"
                         className={cn(inputCls, "font-mono pr-14")}
                       />
                       <button
@@ -1104,7 +1144,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                     <Input
                       value={batchNo}
                       onChange={(e) => setBatchNo(e.target.value)}
-                      placeholder="e.g. BT-2024-001"
+                      placeholder="Enter batch number"
                       className={inputCls}
                     />
                   </FormField>
@@ -1142,8 +1182,8 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                 Add a row for every colour and size you stock (leave both empty if the item has only one kind). Each row is saved as its own item with its own price and stock.
               </p>
               <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2 items-end">
-                <FormField label="Colour"><Combo value={vd.color} onChange={(v) => setVd({ ...vd, color: v })} options={COLOURS} className={inputCls} placeholder="e.g. Black" /></FormField>
-                <FormField label="Size"><Combo value={vd.size} onChange={(v) => setVd({ ...vd, size: v })} options={SIZES} className={inputCls} placeholder="e.g. M" /></FormField>
+                <FormField label="Colour"><Combo value={vd.color} onChange={(v) => setVd({ ...vd, color: v })} options={COLOURS} className={inputCls} placeholder="Select colour" /></FormField>
+                <FormField label="Size"><Combo value={vd.size} onChange={(v) => setVd({ ...vd, size: v })} options={SIZES} className={inputCls} placeholder="Select size" /></FormField>
                 <FormField label="Buying Price"><MoneyInput value={vd.purchase} onChange={(v) => setVd({ ...vd, purchase: v })} /></FormField>
                 <FormField label="Selling Price" required><MoneyInput value={vd.sale} onChange={(v) => setVd({ ...vd, sale: v })} /></FormField>
                 <FormField label="MRP"><MoneyInput value={vd.mrp} onChange={(v) => setVd({ ...vd, mrp: v })} /></FormField>

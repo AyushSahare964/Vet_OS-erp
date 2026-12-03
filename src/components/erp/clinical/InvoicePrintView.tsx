@@ -8,7 +8,7 @@ import { printOrSaveDocumentAsPdf } from "@/lib/utils/pdfExport";
 import { useClinicBranding } from "@/lib/erp/useClinicBranding";
 
 import { cn } from "@/lib/utils";
-import { calcLineItem, roundMoney, addMoney } from "@/lib/utils/moneyUtils";
+import { calcLineItem, roundMoney, addMoney, billBreakdown, groupInjectableRows } from "@/lib/utils/moneyUtils";
 
 interface Props {
   visit: any;
@@ -182,17 +182,16 @@ export function InvoicePrintView({ visit, open, onClose }: Props) {
               if (item.rxSection === "PRESCRIBED_MED") return false;
               if (item.sourceType === "RX_ITEM" && item.rxSection === "PRESCRIBED_MED") return false;
               if (item.lineType === "Prescription") return false;
-              if (Number(item.unitPrice || 0) <= 0 && Number(item.lineTotal || 0) <= 0 && item.lineType !== "Consultation") return false;
+              if (item.rxSection !== "INJECTABLE" && Number(item.unitPrice || 0) <= 0 && Number(item.lineTotal || 0) <= 0 && item.lineType !== "Consultation") return false;
               return true;
             });
 
             let calculatedGross = 0;
-            let calculatedDiscount = 0;
             let calculatedTaxable = 0;
             let calculatedGst = 0;
 
             const processedRows = invoiceItems.map((item: any, idx: number) => {
-              const qty = Math.max(1, Number(item.quantity) || 1);
+              const qty = Math.max(0, Number(item.quantity) || 1);
               const unitPrice = Math.max(0, Number(item.unitPrice) || 0);
               const gross = roundMoney(qty * unitPrice);
 
@@ -218,7 +217,6 @@ export function InvoicePrintView({ visit, open, onClose }: Props) {
               const finalAmt = lineCalc.lineTotal;
 
               calculatedGross = addMoney(calculatedGross, gross);
-              calculatedDiscount = addMoney(calculatedDiscount, lineCalc.discountAmount);
               calculatedTaxable = addMoney(calculatedTaxable, taxableAmt);
               calculatedGst = addMoney(calculatedGst, gstAmt);
 
@@ -252,11 +250,11 @@ export function InvoicePrintView({ visit, open, onClose }: Props) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200">
-                    {processedRows.map(({ item, idx, qty, unitPrice, discPercent, discountAmount, taxableAmt, gstRate, gstAmt, finalAmt }) => (
-                      <tr key={idx}>
+                    {groupInjectableRows(processedRows).map(({ item, qty, unitPrice, discPercent, discountAmount, taxableAmt, gstRate, gstAmt, finalAmt, grouped }, idx) => (
+                      <tr key={idx} className={grouped ? "[&>td]:align-top" : undefined}>
                         <td className="p-2 text-center text-gray-500">{idx + 1}</td>
                         <td className="p-2">
-                          <p className="font-semibold text-gray-900">{item.name}</p>
+                          <p className="font-semibold text-gray-900 whitespace-pre-line">{item.name}</p>
                           <div className="flex items-center gap-1.5 mt-0.5">
                             <span className="text-[10px] text-gray-500">{item.lineType || "Service"}</span>
                             {item.batchNo && (
@@ -264,8 +262,8 @@ export function InvoicePrintView({ visit, open, onClose }: Props) {
                             )}
                           </div>
                         </td>
-                        <td className="p-2 text-center font-medium">{qty}</td>
-                        <td className="p-2 text-right font-mono">{unitPrice.toFixed(2)}</td>
+                        <td className="p-2 text-center font-medium">{grouped ? <span className="whitespace-pre-line">{item.qtyLines}</span> : qty}</td>
+                        <td className="p-2 text-right font-mono">{grouped ? "—" : unitPrice.toFixed(2)}</td>
                         <td className="p-2 text-center font-mono">
                           {discPercent > 0 ? (
                             <div>
@@ -351,10 +349,10 @@ export function InvoicePrintView({ visit, open, onClose }: Props) {
                       <span>Subtotal (Gross):</span>
                       <span className="font-mono">₹{(visit?.subtotal || calculatedGross).toFixed(2)}</span>
                     </div>
-                    {(visit?.billDiscount || calculatedDiscount) > 0 && (
+                    {billBreakdown(visit || {}).discount > 0 && (
                       <div className="flex justify-between text-emerald-700 font-medium">
                         <span>Total Discount:</span>
-                        <span className="font-mono">-₹{(visit?.billDiscount || calculatedDiscount).toFixed(2)}</span>
+                        <span className="font-mono">-₹{billBreakdown(visit || {}).discount.toFixed(2)}</span>
                       </div>
                     )}
                     <div className="flex justify-between text-gray-700 font-semibold pt-0.5 border-t border-gray-200">

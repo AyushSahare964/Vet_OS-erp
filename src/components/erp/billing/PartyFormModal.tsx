@@ -257,7 +257,7 @@ export function PartyFormModal({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-4xl p-0 overflow-hidden border-border bg-card shadow-2xl rounded-2xl">
+      <DialogContent hideClose className="max-w-4xl p-0 overflow-hidden border-border bg-card shadow-2xl rounded-2xl">
         {/* Modal Window Header */}
         <div className="flex items-center justify-between border-b border-border bg-muted/40 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -281,6 +281,7 @@ export function PartyFormModal({
             </div>
             <button
               onClick={onClose}
+              aria-label="Close"
               className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <X className="size-4" />

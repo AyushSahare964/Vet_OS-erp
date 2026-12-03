@@ -3543,7 +3543,6 @@ export function BillingDeskDashboard({
       <DailySummaryModal
         open={dailySummaryOpen}
         onClose={() => setDailySummaryOpen(false)}
-        invoices={invoices}
       />
 
       <StockSummaryModal

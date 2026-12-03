@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
-import { Calculator, Copy, Check, ArrowRight } from "lucide-react";
+import { Calculator, Copy, Check, ArrowRight, Info, RotateCcw } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,9 +29,9 @@ export function GstCalculatorPopover({
   className,
 }: GstCalculatorPopoverProps) {
   const [open, setOpen] = useState(false);
-  const [amount, setAmount] = useState<number>(1000);
+  const [amount, setAmount] = useState<number>(0);
+  const [showHelp, setShowHelp] = useState(false);
   const [gstRate, setGstRate] = useState<number>(18);
-  const [cessRate, setCessRate] = useState<number>(0);
   const [inclusive, setInclusive] = useState<boolean>(false);
   const [interstate, setInterstate] = useState<boolean>(false);
   const [copied, setCopied] = useState(false);
@@ -76,11 +76,12 @@ export function GstCalculatorPopover({
     return computeQuick({
       amount: Math.max(0, amount || 0),
       gstRate: Math.max(0, gstRate || 0),
-      cessRate: cessRate > 0 ? cessRate : 0,
       inclusive,
       interstate,
     });
-  }, [amount, gstRate, cessRate, inclusive, interstate]);
+  }, [amount, gstRate, inclusive, interstate]);
+
+  const totalGst = calcResult.cgst + calcResult.sgst + calcResult.igst;
 
   const copyBreakup = () => {
     const text = `Base Taxable: ₹${calcResult.taxable.toFixed(2)}
@@ -90,7 +91,8 @@ ${
     : `CGST (${gstRate / 2}%): ₹${calcResult.cgst.toFixed(2)}
 SGST (${gstRate / 2}%): ₹${calcResult.sgst.toFixed(2)}`
 }
-${cessRate > 0 ? `Cess: ₹${calcResult.cess.toFixed(2)}\n` : ""}Round Off: ₹${calcResult.roundOff.toFixed(2)}
+Total GST: ₹${totalGst.toFixed(2)}
+Round Off: ₹${calcResult.roundOff.toFixed(2)}
 Final Total: ₹${calcResult.roundedTotal.toFixed(2)}`;
 
     navigator.clipboard.writeText(text);
@@ -119,7 +121,7 @@ Final Total: ₹${calcResult.roundedTotal.toFixed(2)}`;
       <PopoverContent
         align="end"
         sideOffset={8}
-        className="w-[330px] p-4 bg-card text-card-foreground border-border shadow-2xl rounded-2xl animate-in fade-in-50 zoom-in-95"
+        className="w-[340px] max-h-[85vh] overflow-y-auto p-4 bg-card text-card-foreground border-border shadow-2xl rounded-2xl animate-in fade-in-50 zoom-in-95"
       >
         <div className="space-y-3.5">
           {/* Header */}
@@ -130,20 +132,54 @@ Final Total: ₹${calcResult.roundedTotal.toFixed(2)}`;
               </div>
               <h4 className="text-xs font-bold text-foreground">GST Quick Calculator</h4>
             </div>
-            <span className="text-[10px] font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
-              Alt+G
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">Alt+G</span>
+              <button
+                type="button"
+                onClick={() => setShowHelp((v) => !v)}
+                aria-label="How to use the GST calculator"
+                aria-expanded={showHelp}
+                title="How to use"
+                className={cn("rounded-md p-1 hover:bg-muted", showHelp ? "text-primary bg-primary/10" : "text-muted-foreground")}
+              >
+                <Info className="size-4" />
+              </button>
+            </div>
           </div>
+
+          {showHelp && (
+            <div className="rounded-xl border border-primary/20 bg-primary/5 p-2.5 text-[11px] leading-relaxed text-foreground">
+              <ol className="list-decimal pl-4 space-y-1">
+                <li>Type the amount in rupees.</li>
+                <li>Pick the GST rate, or type another rate in the last box.</li>
+                <li>
+                  <b>Add GST</b>: the amount is the price before tax. <b>GST included</b>: the amount is already the
+                  final price, such as an MRP, and the tax inside it is worked out.
+                </li>
+                <li>
+                  <b>Same state</b>: tax splits into CGST + SGST. <b>Other state</b>: it is charged as IGST.
+                </li>
+                <li>Press <b>Copy</b> to paste the breakup into a message or note.</li>
+              </ol>
+              <p className="mt-1.5 text-muted-foreground">
+                Example: ₹1,000 at 18% with Add GST gives ₹1,180. With GST included, ₹1,000 holds ₹847.46 + ₹152.54 GST.
+              </p>
+            </div>
+          )}
 
           {/* Amount input */}
           <div className="space-y-1">
-            <Label className="text-[11px] font-medium text-muted-foreground">Amount (₹)</Label>
+            <Label htmlFor="gst-calc-amount" className="text-[11px] font-medium text-muted-foreground">
+              {inclusive ? "Final price, GST included (₹)" : "Price before GST (₹)"}
+            </Label>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground">
                 ₹
               </span>
               <Input
+                id="gst-calc-amount"
                 type="number"
+                onFocus={(e) => e.target.select()}
                 min="0"
                 step="any"
                 value={amount === 0 ? "" : amount}
@@ -158,7 +194,7 @@ Final Total: ₹${calcResult.roundedTotal.toFixed(2)}`;
           {/* GST Rate Chips */}
           <div className="space-y-1.5">
             <Label className="text-[11px] font-medium text-muted-foreground">GST Rate (%)</Label>
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-6 gap-1">
               {COMMON_RATES.map((r) => (
                 <button
                   key={r}
@@ -174,66 +210,43 @@ Final Total: ₹${calcResult.roundedTotal.toFixed(2)}`;
                   {r}%
                 </button>
               ))}
+              <Input
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                aria-label="Other GST rate"
+                placeholder="Other"
+                value={COMMON_RATES.includes(gstRate) ? "" : gstRate}
+                onChange={(e) => handleRateSelect(Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)))}
+                className="h-7 px-1 text-center text-[11px] font-bold"
+              />
             </div>
           </div>
 
           {/* Toggles: Tax Mode & State */}
-          <div className="grid grid-cols-2 gap-2 text-[11px]">
-            {/* Exclusive vs Inclusive */}
-            <div className="flex rounded-lg border border-border p-0.5 bg-muted/30">
-              <button
-                type="button"
-                onClick={() => handleInclusiveToggle(false)}
-                className={cn(
-                  "flex-1 py-1 rounded-md font-semibold text-center transition-all",
-                  !inclusive
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                + Exclusive
-              </button>
-              <button
-                type="button"
-                onClick={() => handleInclusiveToggle(true)}
-                className={cn(
-                  "flex-1 py-1 rounded-md font-semibold text-center transition-all",
-                  inclusive
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Incl. (MRP)
-              </button>
-            </div>
-
-            {/* Intra vs Inter-state */}
-            <div className="flex rounded-lg border border-border p-0.5 bg-muted/30">
-              <button
-                type="button"
-                onClick={() => setInterstate(false)}
-                className={cn(
-                  "flex-1 py-1 rounded-md font-semibold text-center transition-all",
-                  !interstate
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Intra (CG+SG)
-              </button>
-              <button
-                type="button"
-                onClick={() => setInterstate(true)}
-                className={cn(
-                  "flex-1 py-1 rounded-md font-semibold text-center transition-all",
-                  interstate
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Inter (IGST)
-              </button>
-            </div>
+          <div className="space-y-1.5 text-[11px]">
+            {[
+              { value: inclusive, set: handleInclusiveToggle, labels: ["Add GST", "GST included"] },
+              { value: interstate, set: setInterstate, labels: ["Same state (CGST+SGST)", "Other state (IGST)"] },
+            ].map(({ value, set, labels }) => (
+              <div key={labels[0]} className="grid grid-cols-2 gap-0.5 rounded-lg border border-border p-0.5 bg-muted/30">
+                {labels.map((label, i) => (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-pressed={value === Boolean(i)}
+                    onClick={() => set(Boolean(i))}
+                    className={cn(
+                      "py-1.5 rounded-md font-semibold text-center transition-all",
+                      value === Boolean(i) ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ))}
           </div>
 
           {/* Results Card */}
@@ -261,12 +274,10 @@ Final Total: ₹${calcResult.roundedTotal.toFixed(2)}`;
               </div>
             )}
 
-            {calcResult.cess > 0 && (
-              <div className="flex justify-between text-muted-foreground text-[11px]">
-                <span>Cess ({cessRate}%):</span>
-                <span className="text-foreground font-semibold">₹{calcResult.cess.toFixed(2)}</span>
-              </div>
-            )}
+            <div className="flex justify-between text-[11px] font-semibold text-foreground">
+              <span>Total GST:</span>
+              <span>₹{totalGst.toFixed(2)}</span>
+            </div>
 
             {calcResult.roundOff !== 0 && (
               <div className="flex justify-between text-muted-foreground text-[10px]">
@@ -289,7 +300,19 @@ Final Total: ₹${calcResult.roundedTotal.toFixed(2)}`;
               type="button"
               variant="outline"
               size="sm"
+              onClick={() => setAmount(0)}
+              disabled={!amount}
+              className="h-7 text-[11px] gap-1"
+            >
+              <RotateCcw className="size-3" />
+              <span>Clear</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={copyBreakup}
+              disabled={!amount}
               className="flex-1 h-7 text-[11px] gap-1 text-muted-foreground hover:text-foreground"
             >
               {copied ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}

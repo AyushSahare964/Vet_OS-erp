@@ -261,7 +261,7 @@ export function LivePrescriptionSummaryPanel({
                 <div key={m.id} className="flex items-center justify-between text-xs pl-2">
                   <span className="truncate max-w-[160px] text-foreground">{m.name}</span>
                   <span className="font-mono text-muted-foreground">
-                    {m.quantity} {m.unit} · ₹{(m.quantity * m.unitPrice).toFixed(2)}
+                    {m.quantity} {m.unit}
                   </span>
                 </div>
               ))}

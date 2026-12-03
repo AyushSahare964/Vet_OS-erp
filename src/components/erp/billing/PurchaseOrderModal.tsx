@@ -725,7 +725,7 @@ export function PurchaseOrderModal({
   return (
     <>
       <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-        <DialogContent
+        <DialogContent hideClose
           className="max-w-6xl max-h-[95vh] overflow-y-auto p-0 gap-0 border border-slate-300 dark:border-slate-800 bg-[#f8fafc] dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-2xl rounded-lg"
           aria-describedby="purchase-order-desc"
         >
@@ -1561,7 +1561,7 @@ export function PurchaseOrderModal({
       {/* Printable Purchase Order Modal (Matching Image 2 Reference Document) */}
       {showPrintPreview && (
         <Dialog open={showPrintPreview} onOpenChange={setShowPrintPreview}>
-          <DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto p-6 bg-white text-slate-900 shadow-2xl rounded-lg print:p-0 print:shadow-none">
+          <DialogContent hideClose className="max-w-4xl max-h-[92vh] overflow-y-auto p-6 bg-white text-slate-900 shadow-2xl rounded-lg print:p-0 print:shadow-none">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 select-none print:hidden">
               <div className="flex items-center gap-2">
                 <Printer className="size-4 text-blue-600" />
@@ -1580,6 +1580,7 @@ export function PurchaseOrderModal({
                 </Button>
                 <button
                   onClick={() => setShowPrintPreview(false)}
+                  aria-label="Close"
                   className="p-1 rounded text-slate-400 hover:text-slate-700"
                 >
                   <X className="size-4" />

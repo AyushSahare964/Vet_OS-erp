@@ -92,7 +92,7 @@ export function PrescriptionPrintView({ visit, open, onClose }: Props) {
 
   // Fallback for legacy records without structured rx data
   const legacyMeds = (visit?.items || []).filter(
-    (i: any) => i.lineType === "Pharmacy" || i.lineType === "Vaccine" || i.lineType === "Medicine"
+    (i: any) => (i.lineType === "Pharmacy" || i.lineType === "Vaccine" || i.lineType === "Medicine") && !["IMMEDIATE_MED", "INJECTABLE", "CONSUMABLE"].includes(i.rxSection)
   );
 
   return (
@@ -429,7 +429,7 @@ export function PrescriptionPrintView({ visit, open, onClose }: Props) {
                       <td className="p-1.5 text-slate-400 font-mono">{idx + 1}</td>
                       <td className="p-1.5 font-bold text-slate-900">{inj.name || inj.drugName}</td>
                       <td className="p-1.5 text-center font-mono font-semibold">
-                        {inj.quantity || inj.dose || 1} {inj.unit || ""}
+                        {inj.quantity || inj.dose || 1} {inj.unit || inj.doseUnit || ""}
                       </td>
                       <td className="p-1.5 text-center font-medium text-slate-700">{inj.route || "IM/SC/IV"}</td>
                       <td className="p-1.5 text-center font-medium text-slate-700">{inj.time || "In-Clinic"}</td>

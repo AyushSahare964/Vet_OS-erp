@@ -462,7 +462,7 @@ export function PrescriptionWorkflow({
           (i.lineType === "Pharmacy" || i.lineType === "Vaccine") &&
           !i.name?.toLowerCase().includes("consultation") &&
           i.rxSection !== "IMMEDIATE_MED" &&
-          i.rxSection !== "INJECTABLE"
+          i.rxSection !== "INJECTABLE" && i.rxSection !== "CONSUMABLE"
       );
       if (medLines.length > 0) {
         return medLines.map((m: any, idx: number) => ({
@@ -499,7 +499,10 @@ export function PrescriptionWorkflow({
         dosageInstructions: m.instructions || "Administered in clinic",
         route: m.route || "SC",
         quantity: Number(m.quantity) || 1,
-        unit: m.doseUnit || "ml",
+        unit: m.doseUnit || m.unit || "ml",
+        ...(m.quantityBase !== undefined ? { quantityBase: Number(m.quantityBase) } : {}),
+        ...(m.dispensingUnit ? { dispensingUnit: m.dispensingUnit } : {}),
+        ...(m.packagingHierarchy ? { packagingHierarchy: m.packagingHierarchy } : {}),
         unitPrice: Number(m.unitPrice) || 0,
         discountPercent: 0,
       }));
@@ -829,8 +832,19 @@ export function PrescriptionWorkflow({
     isConsumableDirty,
   ]);
 
+  // The default fee is on screen without ever being "dirty", so it may be missing from the saved bill.
+  const feeOnBillRef = useRef<boolean>((visit?.items || []).some((l: any) => l.lineType === "Consultation"));
+
   // ── Unified Section Save Handler (§1.3, §5.2) ─────────────────────────────
   const executeSaveSection = async (sectionKey: string, payload: any): Promise<void> => {
+    // A section save returns the server's bill lines, which replace the ones on screen: put the fee there first.
+    if (sectionKey !== "FEE" && !isSettled && !feeOnBillRef.current && (consultationFee ?? 0) > 0) {
+      feeOnBillRef.current = true;
+      await handleSaveFee().catch((err) => {
+        feeOnBillRef.current = false;
+        throw err;
+      });
+    }
     setSectionStatus((prev) => ({ ...prev, [sectionKey]: "saving" }));
     try {
       const res = await savePrescriptionSectionFn({

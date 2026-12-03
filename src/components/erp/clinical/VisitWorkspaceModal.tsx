@@ -48,7 +48,7 @@ import { printOrSaveDocumentAsPdf } from "@/lib/utils/pdfExport";
 import { getPetFn } from "@/lib/mongodb/serverFns/crm";
 import { formatDisplayDate } from "@/lib/utils/dateUtils";
 import { vetNameOf } from "@/lib/clinical/attendingVet";
-import { calcLineItem, calcBillSummary, validateDiscount, roundMoney, addMoney } from "@/lib/utils/moneyUtils";
+import { groupInjectableRows, distributeTotal, discountGroup, savedOverallDiscount, calcLineItem, calcBillSummary, validateDiscount, roundMoney, addMoney } from "@/lib/utils/moneyUtils";
 
 interface VisitWorkspaceProps {
   open: boolean;
@@ -84,6 +84,12 @@ interface BillLine {
 }
 
 // FALLBACK_CATALOG removed — real inventory is always used. Empty inventory shows "no items found" correctly.
+
+// A saved discount is stored as a ₹ amount; with none, the box starts in %.
+const restoredDiscount = (bill: any) => {
+  const value = savedOverallDiscount(bill);
+  return { value, type: value ? ("fixed" as const) : ("percentage" as const) };
+};
 
 export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, initialTab, advisedMode = false }: VisitWorkspaceProps) {
   const { currentUser, role, roleId } = useErp();
@@ -182,6 +188,8 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
 
   // Line items state — starts empty; populated from DB on load or from Rx on proceed
   const [lines, setLines] = useState<BillLine[]>([]);
+  // Discount on the whole bill, on top of any per-line discounts
+  const [overallDisc, setOverallDisc] = useState<{ value: number; type: "percentage" | "fixed" }>({ value: 0, type: "percentage" });
 
   // Quick Medicine Search & Filter
   const [selectedMedicine, setSelectedMedicine] = useState<any | null>(null);
@@ -272,11 +280,12 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
           if (t !== undefined) setTempC(String(t));
           if (fresh.vitals.complaint) setComplaint(fresh.vitals.complaint);
         }
+        setOverallDisc(restoredDiscount(fresh));
         if (fresh.items && fresh.items.length > 0) {
           const billableItems = fresh.items.filter((l: any) =>
             l.rxSection !== "PRESCRIBED_MED" &&
             !(l.sourceType === "RX_ITEM" && l.rxSection === "PRESCRIBED_MED") &&
-            !(Number(l.unitPrice || 0) <= 0 && Number(l.lineTotal || 0) <= 0 && l.lineType !== "Consultation")
+            !(l.rxSection !== "INJECTABLE" && Number(l.unitPrice || 0) <= 0 && Number(l.lineTotal || 0) <= 0 && l.lineType !== "Consultation")
           );
           setLines(billableItems.map((l: any, idx: number) => ({
             id: l.id || `line-${idx + 1}`,
@@ -959,11 +968,12 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
       setClinicalNotes(visit?.clinicalNotes || "");
       setNextVisitDate(visit?.nextVisitDate || "");
       setNextDewormingDate(visit?.nextDewormingDate || "");
+      setOverallDisc(restoredDiscount(visit));
       if (visit.items && visit.items.length > 0) {
         const billable = visit.items.filter((it: any) =>
           it.rxSection !== "PRESCRIBED_MED" &&
           !(it.sourceType === "RX_ITEM" && it.rxSection === "PRESCRIBED_MED") &&
-          !(Number(it.unitPrice || 0) <= 0 && Number(it.lineTotal || 0) <= 0 && it.lineType !== "Consultation")
+          !(it.rxSection !== "INJECTABLE" && Number(it.unitPrice || 0) <= 0 && Number(it.lineTotal || 0) <= 0 && it.lineType !== "Consultation")
         );
         setLines(billable.map((it: any, idx: number) => ({ ...it, id: it.id || String(idx + 1) })));
       } else {
@@ -1186,7 +1196,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
     let totalDiscount = 0;
 
     const mappedLines = lines.map((l) => {
-      const qty = Math.max(1, Number(l.quantity) || 1);
+      const qty = Math.max(0, Number(l.quantity) || 1);
       const price = Math.max(0, Number(l.unitPrice) || 0);
       const base = roundMoney(qty * price);
       grossTotal = addMoney(grossTotal, base);
@@ -1221,16 +1231,149 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
 
     const result = calcBillSummary(mappedLines, isGstBill);
 
+    // ponytail: overall discount comes off after GST (line GST unchanged). Capped at the pre-GST
+    // amount so the journal (taxable + GST) stays balanced.
+    const overallDiscount = calcLineItem({
+      quantity: 1,
+      unitPrice: result.exactTotal,
+      discountType: overallDisc.type,
+      discountValue: overallDisc.value,
+      gstRate: 0,
+      applyGst: false,
+    }).discountAmount;
+    const overall = Math.min(overallDiscount, result.subtotal);
+    const exactTotal = roundMoney(result.exactTotal - overall);
+    const roundedTotal = Math.round(exactTotal);
+
     return {
       grossTotal,
-      totalDiscount,
+      totalDiscount: addMoney(totalDiscount, overall),
+      overallDiscount: overall,
       subtotal: result.subtotal,
-      taxableAmount: result.subtotal,
+      taxableAmount: roundMoney(result.subtotal - overall),
       gstAmount: result.totalGst,
-      roundOff: result.roundOff,
-      totalAmount: result.roundedTotal,
+      roundOff: roundMoney(roundedTotal - exactTotal),
+      totalAmount: roundedTotal,
     };
-  }, [lines, billType]);
+  }, [lines, billType, overallDisc]);
+
+  /** All injections as one row: names and the combined price only. */
+  const renderInjectionRow = (group: BillLine[]) => {
+    const calcs = group.map((l) => {
+      const applyGst = billType === "GST" ? l.gstApplicable !== false : l.gstApplicable === true;
+      return {
+        applyGst,
+        ...calcLineItem({
+          quantity: Math.max(0, Number(l.quantity) || 1),
+          unitPrice: Math.max(0, Number(l.unitPrice) || 0),
+          discountType: l.discountType === "fixed" || l.discountType === "₹" ? "fixed" : "percentage",
+          discountValue: Number(l.discountValue ?? l.discountPercent) || 0,
+          gstRate: Number(l.gstRate) || 0,
+          applyGst,
+        }),
+      };
+    });
+    const sum = (key: "baseAmount" | "discountAmount" | "gstAmount" | "lineTotal") => calcs.reduce((t, c) => addMoney(t, c[key]), 0);
+    const price = sum("baseAmount");
+    const gstOn = calcs.some((c) => c.applyGst);
+    const patchGroup = (patch: Partial<BillLine>) =>
+      setLines((prev) => prev.map((l) => (l.rxSection === "INJECTABLE" ? { ...l, ...patch } : l)));
+
+    const discType: "percentage" | "fixed" = group[0]!.discountType === "fixed" || group[0]!.discountType === "₹" ? "fixed" : "percentage";
+    const discOf = (l: BillLine) => Number(l.discountValue ?? l.discountPercent) || 0;
+    const discValue = discType === "fixed" ? group.reduce((t, l) => addMoney(t, discOf(l)), 0) : discOf(group[0]!);
+    const replaceLines = (next: BillLine[]) => {
+      const byId = new Map(next.map((l) => [l.id, l]));
+      setLines((prev) => prev.map((l) => byId.get(l.id) ?? l));
+    };
+    const unitOf = (id: string) => {
+      const rx: any = prescriptionData?.injectables?.find((i: any) => i.id === id);
+      return rx?.unit || rx?.doseUnit || "";
+    };
+
+    return (
+      <tr key="injections" className="hover:bg-muted/20 transition-colors">
+        <td className="px-4 py-3 align-top">
+          {group.map((l) => (
+            <p key={l.id} className="font-semibold text-foreground text-xs leading-5">{l.name}</p>
+          ))}
+          <div className="flex items-center gap-2 mt-0.5">
+            <span className="text-[10px] text-muted-foreground">Injections ({group.length})</span>
+            <button type="button" onClick={() => setTab("consultation")} className="text-[10px] font-semibold text-primary hover:underline cursor-pointer">
+              Edit in Rx
+            </button>
+          </div>
+        </td>
+        <td className="px-2 py-3 align-top text-center font-mono text-xs">
+          {group.map((l) => (
+            <p key={l.id} className="leading-5 whitespace-nowrap">{l.quantity} {unitOf(l.id)}</p>
+          ))}
+        </td>
+        <td className="px-2 py-3 align-middle text-right">
+          <Input
+            key={price}
+            type="number"
+            min={0}
+            step="any"
+            aria-label="Injection total (₹)"
+            defaultValue={price}
+            onBlur={(e) => {
+              const total = Number(e.target.value);
+              if (e.target.value === "" || total < 0) e.target.value = String(price);
+              else if (roundMoney(total) !== price) {
+                // re-split a ₹ discount over the new prices
+                replaceLines(discountGroup(distributeTotal(group, total), discValue, discType));
+              }
+            }}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            className="h-8 w-24 ml-auto text-right text-xs font-mono font-semibold"
+          />
+        </td>
+        <td className="px-2 py-3 align-middle text-center">
+          <div className="flex flex-col items-center justify-center">
+            <div className="flex items-center border border-input rounded-md bg-card shadow-2xs focus-within:ring-1 focus-within:ring-ring h-8 w-24 overflow-hidden">
+              <input
+                type="number"
+                min={0}
+                step="any"
+                aria-label="Injection discount"
+                placeholder="0"
+                value={discValue || ""}
+                onChange={(e) => replaceLines(discountGroup(group, Number(e.target.value), discType))}
+                className="w-full text-center text-xs font-mono font-semibold bg-transparent border-0 p-0 focus:outline-hidden [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              />
+              <button
+                type="button"
+                onClick={() => replaceLines(discountGroup(group, discValue, discType === "fixed" ? "percentage" : "fixed"))}
+                title="Switch between ₹ and %"
+                className="px-2 h-full bg-muted/60 hover:bg-muted text-[11px] font-bold text-muted-foreground hover:text-primary border-l border-input shrink-0 cursor-pointer select-none"
+              >
+                {discType === "fixed" ? "₹" : "%"}
+              </button>
+            </div>
+            {sum("discountAmount") > 0 && (
+              <span className="text-[10px] font-semibold text-emerald-600 font-mono mt-0.5 leading-tight">-₹{sum("discountAmount").toFixed(2)}</span>
+            )}
+          </div>
+        </td>
+        <td className="px-2 py-3 align-middle text-center">
+          <div className="flex items-center justify-center gap-1.5">
+            <Switch
+              checked={gstOn}
+              onCheckedChange={(on) => patchGroup({ gstApplicable: on, ...(on && !group[0]!.gstRate ? { gstRate: 12 } : {}) })}
+              className="scale-90 shrink-0"
+              title={gstOn ? "GST enabled — click to make tax-exempt" : "GST exempt — click to apply tax"}
+            />
+            <span className="w-20 text-[10px] font-semibold text-muted-foreground font-mono">
+              {gstOn ? `+₹${sum("gstAmount").toFixed(2)} GST` : "Exempt"}
+            </span>
+          </div>
+        </td>
+        <td className="px-4 py-3 align-middle text-right font-mono font-bold text-foreground text-sm">₹{sum("lineTotal").toFixed(2)}</td>
+        <td className="px-2 py-3"></td>
+      </tr>
+    );
+  };
 
   // Partial Payment State & Derivations (§15 & §4.1)
   useEffect(() => {
@@ -1367,7 +1510,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
           const rawDisc = l.discountValue !== undefined && l.discountValue !== null ? Number(l.discountValue) : (Number(l.discountPercent) || 0);
           const discVal = Math.max(0, isNaN(rawDisc) ? 0 : rawDisc);
           const calc = calcLineItem({
-            quantity: Math.max(1, Number(l.quantity) || 1),
+            quantity: Math.max(0, Number(l.quantity) || 1),
             unitPrice: Math.max(0, Number(l.unitPrice) || 0),
             discountType: dType,
             discountValue: discVal,
@@ -1660,12 +1803,16 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                     </thead>
                     <tbody className="divide-y divide-border/40">
                       {lines.map((l) => {
+                        if (l.rxSection === "INJECTABLE") {
+                          const group = lines.filter((x) => x.rxSection === "INJECTABLE");
+                          return group[0] === l ? renderInjectionRow(group) : null;
+                        }
                         const isGstBill = billType === "GST";
                         const isLineGstActive = l.lineType !== "Consultation" && (isGstBill ? (l.gstApplicable !== false) : (l.gstApplicable === true));
                         const dType: "percentage" | "fixed" = (l.discountType === "fixed" || l.discountType === "₹") ? "fixed" : "percentage";
                         const rawDisc = l.discountValue !== undefined && l.discountValue !== null ? Number(l.discountValue) : (Number(l.discountPercent) || 0);
                         const discVal = Math.max(0, isNaN(rawDisc) ? 0 : rawDisc);
-                        const lineQty = Math.max(1, Number(l.quantity) || 1);
+                        const lineQty = Math.max(0, Number(l.quantity) || 1);
                         const lineUnitPrice = Math.max(0, Number(l.unitPrice) || 0);
                         const lineGstRate = Number(l.gstRate) || 0;
 
@@ -1890,6 +2037,29 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                         <span className="font-mono">+₹{billSummary.gstAmount.toFixed(2)}</span>
                       </div>
                     )}
+                    <div className="flex items-center justify-between text-muted-foreground">
+                      <span>Discount on Total</span>
+                      <div className="flex items-center gap-1">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          aria-label="Discount on total bill"
+                          placeholder="0"
+                          value={overallDisc.value || ""}
+                          onChange={(e) => setOverallDisc((d) => ({ ...d, value: Math.max(0, Number(e.target.value) || 0) }))}
+                          className="h-7 w-20 text-right text-xs font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setOverallDisc((d) => ({ ...d, type: d.type === "fixed" ? "percentage" : "fixed" }))}
+                          title="Switch between ₹ and %"
+                          className="h-7 w-7 rounded-md border border-input bg-muted/60 font-bold hover:text-primary cursor-pointer"
+                        >
+                          {overallDisc.type === "fixed" ? "₹" : "%"}
+                        </button>
+                      </div>
+                    </div>
                     <div className="flex justify-between text-muted-foreground">
                       <span>Round-off Adjustment</span>
                       <span className="font-mono">{billSummary.roundOff >= 0 ? `+₹${billSummary.roundOff.toFixed(2)}` : `-₹${Math.abs(billSummary.roundOff).toFixed(2)}`}</span>
@@ -2146,7 +2316,11 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                                   quantity: l.quantity,
                                   unitPrice: l.unitPrice,
                                   discountPercent: l.discountPercent,
+                                  discountType: l.discountType,
+                                  discountValue: l.discountValue,
                                   gstRate: l.gstRate,
+                                  sourceType: l.sourceType,
+                                  rxSection: l.rxSection,
                                 })),
                               },
                             });
@@ -2580,7 +2754,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                                 </tr>
                               </thead>
                               <tbody>
-                                {(finalizedVisit.items || []).filter((i: any) => i.lineType === "Pharmacy" || i.lineType === "Vaccine").length === 0 ? (
+                                {(finalizedVisit.items || []).filter((i: any) => (i.lineType === "Pharmacy" || i.lineType === "Vaccine") && !["IMMEDIATE_MED", "INJECTABLE", "CONSUMABLE"].includes(i.rxSection)).length === 0 ? (
                                   <tr>
                                     <td colSpan={4} style={{ padding: "20px 16px", textAlign: "center", color: "#94a3b8", fontStyle: "italic", fontSize: "12px" }}>
                                       No pharmacy medications required. Symptomatic monitoring advised.
@@ -2588,7 +2762,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                                   </tr>
                                 ) : (
                                   (finalizedVisit.items || [])
-                                    .filter((i: any) => i.lineType === "Pharmacy" || i.lineType === "Vaccine")
+                                    .filter((i: any) => (i.lineType === "Pharmacy" || i.lineType === "Vaccine") && !["IMMEDIATE_MED", "INJECTABLE", "CONSUMABLE"].includes(i.rxSection))
                                     .map((m: any, idx: number) => (
                                       <tr key={idx} style={{ borderBottom: "1px solid #e2e8f0" }}>
                                         <td style={{ padding: "8px 10px", textAlign: "center", color: "#64748b", fontWeight: 600 }}>{idx + 1}</td>
@@ -2623,8 +2797,8 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                               <tbody>
                                 {finalizedVisit.prescriptionData.injectables.map((inj: any, idx: number) => (
                                   <tr key={idx} style={{ borderBottom: "1px solid #f3e8ff" }}>
-                                    <td style={{ padding: "8px 10px", fontWeight: 600, color: "#0f172a" }}>{inj.drugName}</td>
-                                    <td style={{ padding: "8px 10px", textAlign: "center", fontFamily: "monospace" }}>{inj.dose} {inj.unit}</td>
+                                    <td style={{ padding: "8px 10px", fontWeight: 600, color: "#0f172a" }}>{inj.name || inj.drugName}</td>
+                                    <td style={{ padding: "8px 10px", textAlign: "center", fontFamily: "monospace" }}>{inj.quantity || inj.dose || 1} {inj.unit || inj.doseUnit || ""}</td>
                                     <td style={{ padding: "8px 10px", textAlign: "center" }}>{inj.route}</td>
                                     <td style={{ padding: "8px 10px", textAlign: "center" }}>{inj.time || "—"}</td>
                                   </tr>
@@ -2837,7 +3011,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                             if (item.rxSection === "PRESCRIBED_MED") return false;
                             if (item.sourceType === "RX_ITEM" && item.rxSection === "PRESCRIBED_MED") return false;
                             if (item.lineType === "Prescription") return false;
-                            if (Number(item.unitPrice || 0) <= 0 && Number(item.lineTotal || 0) <= 0 && item.lineType !== "Consultation") return false;
+                            if (item.rxSection !== "INJECTABLE" && Number(item.unitPrice || 0) <= 0 && Number(item.lineTotal || 0) <= 0 && item.lineType !== "Consultation") return false;
                             return true;
                           });
 
@@ -2847,7 +3021,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                           let calculatedGst = 0;
 
                           const processedRows = invoiceItems.map((item: any, idx: number) => {
-                            const qty = Math.max(1, Number(item.quantity) || 1);
+                            const qty = Math.max(0, Number(item.quantity) || 1);
                             const unitPrice = Math.max(0, Number(item.unitPrice) || 0);
                             const gross = roundMoney(qty * unitPrice);
 
@@ -2910,11 +3084,11 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {processedRows.map(({ item, idx, qty, unitPrice, discPercent, discountAmount, taxableAmt, gstRate, gstAmt, finalAmt }) => (
-                                    <tr key={idx} style={{ borderBottom: "1px solid #e2e8f0" }}>
+                                  {groupInjectableRows(processedRows).map(({ item, qty, unitPrice, discPercent, discountAmount, taxableAmt, gstRate, gstAmt, finalAmt, grouped }, idx) => (
+                                    <tr key={idx} className={grouped ? "[&>td]:align-top" : undefined} style={{ borderBottom: "1px solid #e2e8f0" }}>
                                       <td style={{ padding: "8px 8px", textAlign: "center", color: "#94a3b8" }}>{idx + 1}</td>
                                       <td style={{ padding: "8px 10px" }}>
-                                        <p style={{ fontWeight: 600, color: "#0f172a", margin: 0 }}>{item.name}</p>
+                                        <p style={{ fontWeight: 600, color: "#0f172a", margin: 0, whiteSpace: "pre-line" }}>{item.name}</p>
                                         <div style={{ display: "flex", gap: "6px", alignItems: "center", marginTop: "2px" }}>
                                           <span style={{ fontSize: "10px", color: "#64748b" }}>{item.lineType || "Service"}</span>
                                           {item.batchNo && (
@@ -2922,8 +3096,8 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                                           )}
                                         </div>
                                       </td>
-                                      <td style={{ padding: "8px 6px", textAlign: "center", fontWeight: 600 }}>{qty}</td>
-                                      <td style={{ padding: "8px 8px", textAlign: "right", fontFamily: "monospace" }}>{unitPrice.toFixed(2)}</td>
+                                      <td style={{ padding: "8px 6px", textAlign: "center", fontWeight: 600 }}>{grouped ? <span style={{ whiteSpace: "pre-line" }}>{item.qtyLines}</span> : qty}</td>
+                                      <td style={{ padding: "8px 8px", textAlign: "right", fontFamily: "monospace" }}>{grouped ? "—" : unitPrice.toFixed(2)}</td>
                                       <td style={{ padding: "8px 8px", textAlign: "center" }}>
                                         {discPercent > 0 ? (
                                           <div>

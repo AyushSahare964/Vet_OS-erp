@@ -54,7 +54,7 @@ export function PurchaseOrderPrintView({
 
   return (
     <Dialog open={open} onOpenChange={(val) => !val && onClose()}>
-      <DialogContent className="max-w-4xl max-h-[94vh] flex flex-col p-0 overflow-hidden shadow-2xl border border-slate-300 dark:border-slate-800">
+      <DialogContent hideClose className="max-w-4xl max-h-[94vh] flex flex-col p-0 overflow-hidden shadow-2xl border border-slate-300 dark:border-slate-800">
         <DialogTitle className="sr-only">
           Purchase Order {order.poNumber}
         </DialogTitle>
@@ -123,6 +123,7 @@ export function PurchaseOrderPrintView({
               size="sm"
               variant="ghost"
               onClick={onClose}
+              aria-label="Close"
               className="h-8 w-8 p-0 text-slate-500 hover:text-slate-800"
             >
               <X className="size-4" />

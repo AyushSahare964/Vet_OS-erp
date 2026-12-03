@@ -27,6 +27,7 @@ import { recordInvoicePaymentFn, deleteInvoiceFn } from "@/lib/mongodb/serverFns
 import { InvoicePrintView } from "@/components/erp/clinical/InvoicePrintView";
 import { formatDisplayDate, formatDisplayTime } from "@/lib/utils/dateUtils";
 import { cn } from "@/lib/utils";
+import { billBreakdown } from "@/lib/utils/moneyUtils";
 
 interface Props {
   open: boolean;
@@ -113,6 +114,7 @@ export function InvoiceDetailModal({ open, onClose, invoice, onUpdated, onDelete
 
   const totalPaid = invoice.amountPaid || paymentsList.reduce((sum: number, p: any) => sum + (p.amount || 0), 0);
   const balanceDue = invoice.balanceDue !== undefined ? invoice.balanceDue : Math.max(0, (invoice.totalAmount || 0) - totalPaid);
+  const summary = billBreakdown(invoice);
 
   return (
     <>
@@ -373,17 +375,12 @@ export function InvoiceDetailModal({ open, onClose, invoice, onUpdated, onDelete
                 <div className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Subtotal:</span>
-                    <span className="font-mono font-semibold">₹{Number(invoice.subtotal || invoice.totalAmount || 0).toFixed(2)}</span>
+                    <span className="font-mono font-semibold">₹{summary.subtotal.toFixed(2)}</span>
                   </div>
 
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Discount Amount:</span>
-                    <span className="font-mono text-muted-foreground">
-                      -₹{(Number(invoice.billDiscount || 0) || (invoice.items || []).reduce(
-                        (t: number, it: any) => t + (Number(it.discountAmount) || (Number(it.quantity || 1) * Number(it.unitPrice || 0) * Number(it.discountPercent || 0)) / 100),
-                        0,
-                      )).toFixed(2)}
-                    </span>
+                    <span className="font-mono text-muted-foreground">-₹{summary.discount.toFixed(2)}</span>
                   </div>
 
                   {Number(invoice.gstAmount || 0) > 0 && (
@@ -399,14 +396,23 @@ export function InvoiceDetailModal({ open, onClose, invoice, onUpdated, onDelete
                     </>
                   )}
 
+                  {summary.other !== 0 && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">Other Charges:</span>
+                      <span className="font-mono">₹{summary.other.toFixed(2)}</span>
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Total:</span>
-                    <span className="font-mono font-semibold">₹{Number(invoice.totalAmount || 0).toFixed(2)}</span>
+                    <span className="font-mono font-semibold">₹{summary.preRound.toFixed(2)}</span>
                   </div>
 
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Round-off:</span>
-                    <span className="font-mono text-muted-foreground">₹{Number(invoice.roundOff || 0).toFixed(2)}</span>
+                    <span className="font-mono text-muted-foreground">
+                      {summary.roundOff < 0 ? "-" : "+"}₹{Math.abs(summary.roundOff).toFixed(2)}
+                    </span>
                   </div>
 
                   <div className="flex items-center justify-between border-t border-border pt-2">

@@ -303,7 +303,6 @@ function PatientBillingHubInner({ initialRegisterTab }: { initialRegisterTab?: R
         <DailySummaryModal
           open={showDailySummary}
           onClose={() => setShowDailySummary(false)}
-          invoices={invoices}
         />
 
         {/* ── 10. Stock Summary Modal ── */}

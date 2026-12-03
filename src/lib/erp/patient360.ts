@@ -5,6 +5,8 @@
  * the billing desk always agree.
  */
 
+import { billBreakdown } from "../utils/moneyUtils";
+
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -45,11 +47,7 @@ export function billOf(visit: any) {
   const payments: any[] = visit.payments || [];
   const paid = num(visit.amountPaid) || payments.reduce((s, p) => s + num(p.amount), 0);
   const pending = visit.balanceDue !== undefined ? num(visit.balanceDue) : Math.max(0, net - paid);
-  const lineDiscount = (visit.items || []).reduce(
-    (s: number, it: any) => s + num(it.discountAmount),
-    0,
-  );
-  const discount = num(visit.billDiscount) + lineDiscount;
+  const { discount } = billBreakdown(visit);
   const consultationFees = (visit.items || [])
     .filter((it: any) => it.lineType === "Consultation")
     .reduce((s: number, it: any) => s + num(it.lineTotal), 0);

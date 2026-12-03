@@ -9,13 +9,14 @@ import {
   Sparkles,
   Info,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SectionCard, type SaveStatus } from "./SectionCard";
 import { CatalogueSearch } from "./CatalogueSearch";
-import { roundMoney, calcLineItem } from "@/lib/utils/moneyUtils";
+import { roundMoney, calcLineItem, distributeTotal, isHalfStep } from "@/lib/utils/moneyUtils";
 import { cn } from "@/lib/utils";
 import {
   getDefaultHierarchy,
@@ -986,7 +987,7 @@ export function InventoryItemSection({
                 )}
                 {showDiscount && <th className="px-2 py-2 text-center w-16">Disc %</th>}
                 {showPrice && <th className="px-2 py-2 text-center w-28">Price (₹)</th>}
-                {showPrice && <th className="px-3 py-2 text-right w-24">Net (₹)</th>}
+                {showPrice && section !== "INJECTABLE" && <th className="px-3 py-2 text-right w-24">Net (₹)</th>}
                 {!isLocked && <th className="px-2 py-2 w-10"></th>}
               </tr>
             </thead>
@@ -1025,7 +1026,7 @@ export function InventoryItemSection({
                         {it.itemCode && <span className="font-mono">{it.itemCode}</span>}
                         {it.brand && <span>· {it.brand}</span>}
                         {it.strength && <span>· {it.strength}</span>}
-                        <span>· ₹{Number(it.unitPrice).toFixed(2)}/{it.unit}</span>
+                        {(section !== "INJECTABLE" || it.unitPrice > 0) && <span>· ₹{Number(it.unitPrice).toFixed(2)}/{it.unit}</span>}
                         {it.packagingHierarchy && it.baseSalePrice && it.packagingHierarchy.baseUnitsPerPurchase > 1 && it.unit !== it.packagingHierarchy.purchaseUnit && (
                           <span className="text-[9px] text-muted-foreground/80 font-normal">
                             (₹{Number(it.baseSalePrice).toFixed(0)}/{it.packagingHierarchy.purchaseUnit})
@@ -1183,20 +1184,44 @@ export function InventoryItemSection({
 
                         {/* Quantity */}
                         <td className="px-2 py-2 align-top text-center">
-                          <Input
-                            type="number"
-                            min={1}
-                            disabled={isLocked}
-                            value={it.quantity}
-                            onChange={(e) =>
-                              handleUpdateLine(
-                                it.id,
-                                "quantity",
-                                Math.max(1, Number(e.target.value) || 1)
-                              )
-                            }
-                            className="h-7 w-16 text-center text-xs font-mono mx-auto bg-background"
-                          />
+                          {section === "INJECTABLE" ? (
+                            /* Whole or half doses only (0.5, 1, 1.5 …); checked on leaving the box so "0.5" can be typed. */
+                            <Input
+                              key={it.quantity}
+                              type="number"
+                              min={0.5}
+                              step={0.5}
+                              aria-label="Injection quantity"
+                              disabled={isLocked}
+                              defaultValue={it.quantity}
+                              onBlur={(e) => {
+                                const qty = Number(e.target.value);
+                                if (isHalfStep(qty)) {
+                                  if (qty !== it.quantity) handleUpdateLine(it.id, "quantity", qty);
+                                } else {
+                                  toast.error("Quantity must be a whole or half number: 0.5, 1, 1.5, 2 …");
+                                  e.target.value = String(it.quantity);
+                                }
+                              }}
+                              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                              className="h-7 w-16 text-center text-xs font-mono mx-auto bg-background"
+                            />
+                          ) : (
+                            <Input
+                              type="number"
+                              min={1}
+                              disabled={isLocked}
+                              value={it.quantity}
+                              onChange={(e) =>
+                                handleUpdateLine(
+                                  it.id,
+                                  "quantity",
+                                  Math.max(1, Number(e.target.value) || 1)
+                                )
+                              }
+                              className="h-7 w-16 text-center text-xs font-mono mx-auto bg-background"
+                            />
+                          )}
                         </td>
 
                         {/* Unit */}
@@ -1261,8 +1286,12 @@ export function InventoryItemSection({
                           min={0}
                           step="any"
                           disabled={isLocked}
-                          value={it.unitPrice}
-                          onChange={(e) => handleUpdateLine(it.id, "unitPrice", Math.max(0, Number(e.target.value) || 0))}
+                          // Injections show the amount for the whole quantity; the per-unit rate is under the item name.
+                          value={section === "INJECTABLE" ? roundMoney(it.quantity * it.unitPrice) : it.unitPrice}
+                          onChange={(e) => {
+                            const entered = Math.max(0, Number(e.target.value) || 0);
+                            handleUpdateLine(it.id, "unitPrice", section === "INJECTABLE" ? entered / (Number(it.quantity) || 1) : entered);
+                          }}
                           placeholder="0"
                           className="h-7 w-24 text-right text-xs font-mono mx-auto bg-background"
                         />
@@ -1270,7 +1299,7 @@ export function InventoryItemSection({
                     )}
 
                     {/* Net Total */}
-                    {showPrice && (
+                    {showPrice && section !== "INJECTABLE" && (
                       <td className="px-3 py-2 align-top text-right font-mono font-bold text-foreground">
                         ₹{lineNet.toFixed(2)}
                       </td>
@@ -1303,9 +1332,29 @@ export function InventoryItemSection({
               </span>
               <div className="flex items-center gap-2">
                 <span className="text-muted-foreground font-semibold">Subtotal:</span>
-                <span className="font-mono font-extrabold text-foreground">
-                  ₹{sectionSubtotal.toFixed(2)}
-                </span>
+                {section === "INJECTABLE" ? (
+                  /* Defaults to the sum of the item prices; typing another amount re-prices the items to match. */
+                  <Input
+                    key={sectionSubtotal}
+                    type="number"
+                    min={0}
+                    step="any"
+                    aria-label="Injection total (₹)"
+                    disabled={isLocked}
+                    defaultValue={roundMoney(sectionSubtotal)}
+                    onBlur={(e) => {
+                      const total = Number(e.target.value);
+                      if (e.target.value === "" || total < 0) e.target.value = String(roundMoney(sectionSubtotal));
+                      else if (roundMoney(total) !== roundMoney(sectionSubtotal)) onChange(distributeTotal(items, total));
+                    }}
+                    onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                    className="h-7 w-28 text-right text-xs font-mono font-extrabold bg-background"
+                  />
+                ) : (
+                  <span className="font-mono font-extrabold text-foreground">
+                    ₹{sectionSubtotal.toFixed(2)}
+                  </span>
+                )}
               </div>
             </div>
           )}

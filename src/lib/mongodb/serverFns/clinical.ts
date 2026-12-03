@@ -1006,6 +1006,9 @@ export const savePrescriptionSectionFn = createServerFn({ method: "POST" })
             doseUnit: it.unit || "ml",
             route: it.route || "SC",
             quantity: Number(it.quantity) || 1,
+            quantityBase: it.quantityBase !== undefined ? Number(it.quantityBase) : undefined,
+            dispensingUnit: it.dispensingUnit,
+            packagingHierarchy: it.packagingHierarchy,
             dateTimeAdministered:
               it.dateTimeAdministered || new Date().toISOString(),
             instructions: it.instructions || it.dosageInstructions || "",

@@ -237,7 +237,7 @@ export function NewSupplierModal({ open, onClose, onSuccess, supplierToEdit }: N
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent
+      <DialogContent hideClose
         className="max-w-5xl max-h-[95vh] overflow-y-auto p-0 gap-0 border border-slate-300 dark:border-slate-800 bg-[#f8fafc] dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-2xl rounded-lg"
         aria-describedby="new-supplier-desc"
       >

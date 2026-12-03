@@ -37,7 +37,8 @@ export interface LaboratoryOrderSectionProps {
   visitDate: string; // YYYY-MM-DD
   laboratory: LaboratoryState;
   onChange: (updated: LaboratoryState) => void;
-  onSave: () => Promise<void>;
+  /** Omit where the order is saved together with a bill: no save button or status is shown. */
+  onSave?: (() => Promise<void>) | undefined;
   status?: SaveStatus | undefined;
   lastSavedAt?: string | undefined;
   isDirty?: boolean | undefined;
@@ -231,7 +232,7 @@ export function LaboratoryOrderSection({
   return (
     <SectionCard
       id={id}
-      title="7. Laboratory & Diagnostics Orders"
+      title={onSave ? "7. Laboratory & Diagnostics Orders" : "Laboratory & Diagnostics Orders"}
       subtitle="Order blood tests, biochemistry panels & pathology investigations synced with Laboratory module"
       icon={<FlaskConical className="size-4 text-purple-600" />}
       onSave={onSave}

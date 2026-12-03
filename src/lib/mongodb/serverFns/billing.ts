@@ -5,6 +5,10 @@ import { ClinicalVisit, type IClinicalVisit } from "@/lib/mongodb/models/Clinica
 import { FinanceTransaction } from "@/lib/mongodb/models/FinanceTransaction";
 import { nextSeq } from "./counters";
 import { restoreInvoiceStock } from "@/lib/mongodb/stockReceipt";
+import { PaymentDocModel } from "@/lib/mongodb/models/PaymentDoc";
+import { ExpenseModel } from "@/lib/mongodb/models/Expense";
+import { SupplierPaymentModel } from "@/lib/mongodb/models/SupplierPayment";
+import { tallyDayCash, type CashEntry } from "@/lib/utils/moneyUtils";
 
 function toPlain<T>(v: any): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -349,3 +353,48 @@ export const recordPartialPaymentFn = createServerFn({ method: "POST" })
       message: `Payment of ₹${amountRounded} recorded against ${updatedVisitNos.length} invoice(s).`,
     });
   }));
+
+/** Money actually received and cash actually paid out on one day (IST), for the counter-closing tally. */
+export const getDayCashFn = createServerFn({ method: "GET" })
+  .validator((raw: unknown) => z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(raw))
+  .handler(tenantScoped(async ({ data }: { data: { date: string } }) => {
+    await connectDB();
+    const day = data.date;
+    // Invoice payments are stamped in UTC; the day is the Indian one.
+    const start = new Date(`${day}T00:00:00+05:30`);
+    const from = start.toISOString();
+    const to = new Date(start.getTime() + 86_400_000).toISOString();
+    const onDay = (t: string) => t === day || (t >= from && t < to);
+
+    const [visits, invoiceCount, receipts, expenses, supplierPayments] = await Promise.all([
+      ClinicalVisit.find({
+        $or: [{ "payments.timestamp": { $gte: from, $lt: to } }, { "payments.timestamp": day }],
+      }).select("invoiceNo ownerName payments").lean(),
+      ClinicalVisit.countDocuments({ date: day }),
+      PaymentDocModel.find({ docDate: day, status: "POSTED" }).lean(),
+      ExpenseModel.find({ expenseDate: day, status: "ACTIVE" }).lean(),
+      SupplierPaymentModel.find({ paymentDate: day, status: "ACTIVE" }).lean(),
+    ]);
+
+    const entries: CashEntry[] = [
+      ...(visits as any[]).flatMap((v) =>
+        (v.payments || [])
+          .filter((p: any) => onDay(String(p.timestamp || "")))
+          .map((p: any) => ({ direction: "IN" as const, mode: p.mode, amount: p.amount, label: v.invoiceNo })),
+      ),
+      ...(receipts as any[]).flatMap((d) =>
+        (d.splits || [])
+          .filter((x: any) => x.clearingStatus !== "BOUNCED")
+          .map((x: any) => ({ direction: d.direction, mode: x.payMode, amount: x.amount, label: `${d.docNumber} · ${d.partyName}` })),
+      ),
+      ...(expenses as any[]).flatMap((e) =>
+        (e.paymentLines || []).map((l: any) => ({ direction: "OUT" as const, mode: l.mode, amount: l.amount, label: `Expense · ${e.categoryName}` })),
+      ),
+      ...(supplierPayments as any[]).flatMap((sp) =>
+        (sp.paymentLines || []).map((l: any) => ({ direction: "OUT" as const, mode: l.mode, amount: l.amount, label: `Supplier · ${sp.supplierName}` })),
+      ),
+    ];
+
+    return { invoiceCount, ...tallyDayCash(entries) };
+  }));
+

@@ -340,7 +340,7 @@ const qty = (n: number, unit: string) =>
 
           return (
             <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-                <DialogContent className="max-w-4xl w-[94vw] h-[540px] max-h-[90vh] overflow-hidden flex flex-col p-0 gap-0 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shadow-2xl rounded-2xl select-none">
+                <DialogContent hideClose className="max-w-4xl w-[94vw] h-[540px] max-h-[90vh] overflow-hidden flex flex-col p-0 gap-0 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shadow-2xl rounded-2xl select-none">
                   {/* ── Dialog Header ── */}
                   <div className="flex items-center justify-between px-6 py-3 bg-slate-50/90 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 shrink-0">
                     <div className="flex items-center gap-2.5">

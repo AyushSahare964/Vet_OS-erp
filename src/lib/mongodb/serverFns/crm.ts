@@ -131,13 +131,15 @@ export const peekNextPetIdFn = createServerFn({ method: "GET" }).handler(tenantS
   return peekNextSeq("pet", "PET", 4, maxPetSeq);
 }));
 
+const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export const searchOwnersFn = createServerFn({ method: "GET" })
   .validator((query: unknown) => (typeof query === "string" ? query : ""))
   .handler(tenantScoped(async ({ data: query }: { data: string }) => {
     await ensureCRMSeeded();
     let filter: any = {};
     if (query.trim()) {
-      const q = query.trim();
+      const q = escapeRx(query.trim());
       const petMatches = await Pet.find({
         $or: [
           { name: { $regex: q, $options: "i" } },
@@ -185,7 +187,7 @@ export const listOwnersWithPetsFn = createServerFn({ method: "GET" })
 
     let ownerFilter: any = {};
     if (q.length >= 1) {
-      const rx = { $regex: q, $options: "i" };
+      const rx = { $regex: escapeRx(q), $options: "i" };
       // Find owner IDs that match via their pets too
       const petMatches = await Pet.find({
         $or: [{ name: rx }, { breed: rx }, { species: rx }, { petId: rx }],
@@ -203,10 +205,9 @@ export const listOwnersWithPetsFn = createServerFn({ method: "GET" })
       };
     }
 
-    // No limit when searching; cap initial load at 500.
-    const owners = q.length >= 1
-      ? await Owner.find(ownerFilter).sort({ createdAt: -1 }).lean()
-      : await Owner.find({}).sort({ createdAt: -1 }).limit(500).lean();
+    // Every record: the pickers search this list in the browser, so a cap hides older patients.
+    // ponytail: move the pickers to server-side search if a clinic reaches tens of thousands.
+    const owners = await Owner.find(ownerFilter).sort({ createdAt: -1 }).lean();
 
     const ownerIds = owners.map((o: any) => o.ownerId);
     const pets = await Pet.find({ ownerId: { $in: ownerIds } }).lean();
@@ -242,7 +243,7 @@ export const listPetsWithOwnersFn = createServerFn({ method: "GET" })
     // regardless of how many records exist (no client-side limit problem).
     let filter: any = {};
     if (q.length >= 1) {
-      const rx = { $regex: q, $options: "i" };
+      const rx = { $regex: escapeRx(q), $options: "i" };
       // Also resolve matching owner IDs so we can include their pets
       const matchedOwners = await Owner.find({
         $or: [{ name: rx }, { phone: rx }, { email: rx }, { ownerId: rx }],
@@ -261,10 +262,9 @@ export const listPetsWithOwnersFn = createServerFn({ method: "GET" })
       };
     }
 
-    // No limit when searching (must scan all records); cap initial load at 500.
-    const pets = q.length >= 1
-      ? await Pet.find(filter).sort({ createdAt: -1 }).lean()
-      : await Pet.find({}).sort({ createdAt: -1 }).limit(500).lean();
+    // Every record: the pickers search this list in the browser, so a cap hides older patients.
+    // ponytail: move the pickers to server-side search if a clinic reaches tens of thousands.
+    const pets = await Pet.find(filter).sort({ createdAt: -1 }).lean();
 
     const ownerIds = [...new Set(pets.map((p: any) => p.ownerId))];
     const owners = await Owner.find({ ownerId: { $in: ownerIds } }).lean();

@@ -20,8 +20,9 @@ import {
   Bone,
   Tag,
   Calendar,
+  FlaskConical,
 } from "lucide-react";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
@@ -64,6 +65,7 @@ import { OwnerPetRegistrationModal } from "@/components/erp/crm/OwnerPetRegistra
 import { InvoicePrintView } from "@/components/erp/clinical/InvoicePrintView";
 import { vetNameOf } from "@/lib/clinical/attendingVet";
 import { createAppointmentFn } from "@/lib/mongodb/serverFns/appointments";
+import { LaboratoryOrderSection, type LaboratoryState } from "@/components/erp/clinical/prescription/LaboratoryOrderSection";
 
 interface InvoiceGridLine {
   id: string;
@@ -84,6 +86,8 @@ interface InvoiceGridLine {
   baseLabel?: string | undefined;
   /** Consultation-fee line added from the Doctor-Advised fee chips. */
   isFee?: boolean | undefined;
+  /** Id of the ordered lab test this line bills. */
+  labTestId?: string | undefined;
 }
 
 const FEE_PRESETS = [
@@ -841,6 +845,27 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
     }]));
     setCustomFeeName(""); setCustomFeeAmt(0);
   };
+  // Lab orders: the same picker as the consultation. Each ordered test is also a bill line, so a line
+  // removed from the grid drops its order.
+  const [labOpen, setLabOpen] = useState(false);
+  const [lab, setLab] = useState<LaboratoryState>({ enabled: false, dueDate: "", bloodTests: [] });
+  const orderedTests = lab.enabled ? lab.bloodTests.filter((t) => lines.some((l) => l.labTestId === t.id)) : [];
+  const handleLabChange = (next: LaboratoryState) => {
+    setLab(next);
+    setLines((prev) =>
+      renumber([
+        ...prev.filter((l) => !l.labTestId),
+        ...(next.enabled ? next.bloodTests : []).map((t) => {
+          const price = Number(t.price) || 0;
+          // rebuilt every time, so a price typed in the lab picker reaches the bill line
+          return {
+            id: `lab_${t.id}`, labTestId: t.id, sNo: 0, tag: "", itemName: `[Lab] ${t.testName}`,
+            quantity: 1, uom: "TEST", salePrice: price, discountPct: 0, gstRate: 18, amount: price,
+          };
+        }),
+      ])
+    );
+  };
   const removeLineById = (id: string) => setLines((prev) => renumber(prev.filter((l) => l.id !== id)));
   const setFeePrice = (code: string, price: number) =>
     setLines((prev) => prev.map((l) => (l.id === `fee_${code}` ? { ...l, salePrice: price, amount: price } : l)));
@@ -870,7 +895,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [open, lines, totals, clientName, mobileNo, paymentMode, paidAmount, paymentType, paymentDueDate]);
+  }, [open, lines, lab, totals, clientName, mobileNo, paymentMode, paidAmount, paymentType, paymentDueDate]);
 
   const handleSave = async (andPrint = false) => {
     if (lines.length === 0) {
@@ -920,6 +945,12 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
         return;
       }
       const firstMode = usedLines[0] ? toServerMode(usedLines[0].mode) : null;
+
+      if (orderedTests.length > 0 && !selectedPet) {
+        toast.error("Select a patient to order lab tests.");
+        setSaving(false);
+        return;
+      }
 
       const dispenserName = soldBy === "Other" ? customSoldBy.trim() || "Staff" : soldBy;
       if (advisedMode && !advisedDoctor) {
@@ -973,6 +1004,16 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
           ? `Retail Sale: ${otherClientType}`
           : "Counter Sale & Services",
         clinicalNotes: [advisedNote, symptoms.length > 0 && `Symptoms: ${symptoms.join(", ")}.`, remarksPrivate.trim()].filter(Boolean).join(" ") || undefined,
+        // Saving the bill sends these to the Laboratory queue
+        ...(orderedTests.length > 0
+          ? {
+              prescriptionData: {
+                laboratoryRequired: true,
+                bloodTests: orderedTests,
+                followUpEntries: { BLOOD_TEST: { enabled: true, dueDate: lab.dueDate || docDate || todayIST() } },
+              },
+            }
+          : {}),
         items: lines.map((l, idx) => {
           const discPct = Math.min(100, Math.max(0, l.discountPct || 0));
           const gross = (l.quantity || 1) * (l.salePrice || 0);
@@ -980,7 +1021,8 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
           const taxable = Math.max(0, gross - discAmt);
           return {
             // food and accessories are billed as such, not as pharmacy
-            lineType: ((): "Pharmacy" | "Food" | "Accessory" | "Consultation" => {
+            lineType: ((): "Pharmacy" | "Food" | "Accessory" | "Consultation" | "Diagnostic" => {
+              if (l.labTestId) return "Diagnostic";
               if (l.isFee) return "Consultation";
               const t = inventoryItems.find((x) => x.itemCode === l.itemCode)?.productType;
               return t === "FOOD" ? "Food" : t === "ACCESSORY" ? "Accessory" : "Pharmacy";
@@ -1102,7 +1144,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-7xl p-0 overflow-hidden border-border bg-card shadow-2xl rounded-2xl">
+      <DialogContent hideClose className="max-w-7xl p-0 overflow-hidden border-border bg-card shadow-2xl rounded-2xl">
         {/* Window Title Bar */}
         <div className="flex items-center justify-between border-b border-border bg-muted/40 px-5 py-3">
           <div className="flex items-center gap-2.5">
@@ -1117,6 +1159,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
             </span>
             <button
               onClick={onClose}
+              aria-label="Close"
               className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <X className="size-4" />
@@ -1136,7 +1179,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
             </legend>
 
             {/* Row 1: Invoice Type, Date, Sold By Dropdown */}
-            <div className={cn("grid grid-cols-1 gap-3", advisedMode ? "md:grid-cols-4" : "md:grid-cols-3")}>
+            <div className={cn("grid grid-cols-1 gap-3", advisedMode || byReception ? "md:grid-cols-4" : "md:grid-cols-3")}>
               <div className="space-y-1">
                 <Label className="text-xs font-medium text-foreground">
                   Invoice Type <span className="text-rose-500">*</span>
@@ -1407,7 +1450,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                       </PopoverTrigger>
                       <PopoverContent className="p-0 w-[--radix-popover-trigger-width] min-w-64" align="start">
                         <Command filter={(v, q) => (v.toLowerCase().includes(q.trim().toLowerCase()) ? 1 : 0)}>
-                          <CommandInput placeholder="Type pet or owner name…" className="h-8 text-xs" />
+                          <CommandInput placeholder="Type pet, owner, mobile or pet ID…" className="h-8 text-xs" />
                           <CommandList className="max-h-60">
                             <CommandEmpty>No patient found.</CommandEmpty>
                             <CommandItem value="walk-in general patient" onSelect={() => { handlePetSelect("WALKIN"); setPetPickerOpen(false); }}>
@@ -1418,7 +1461,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                               return (
                                 <CommandItem
                                   key={id}
-                                  value={`${p.name} ${p.breed || p.species || ""} ${p.owner?.name || ""}`}
+                                  value={`${p.name} ${p.breed || p.species || ""} ${p.owner?.name || ""} ${String(p.owner?.phone || "").replace(/\D/g, "")} ${id}`}
                                   onSelect={() => { handlePetSelect(id); setPetPickerOpen(false); }}
                                 >
                                   {p.name} ({p.breed || p.species}) - {p.owner?.name || "Owner"}
@@ -1693,6 +1736,23 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                       )}
                     </SelectContent>
                   </Select>
+
+                  <Button type="button" size="sm" variant="outline" onClick={() => setLabOpen(true)} className="h-7 text-xs gap-1">
+                    <FlaskConical className="size-3.5 text-purple-600" />
+                    Lab Tests{orderedTests.length > 0 && ` (${orderedTests.length})`}
+                  </Button>
+                  <Dialog open={labOpen} onOpenChange={setLabOpen}>
+                    <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto p-4 pt-10">
+                      <DialogTitle className="sr-only">Laboratory orders</DialogTitle>
+                      <LaboratoryOrderSection
+                        visitDate={docDate}
+                        laboratory={lab.enabled ? { ...lab, bloodTests: orderedTests } : lab}
+                        onChange={handleLabChange}
+                        patientSpecies={pets.find((p) => p.petId === selectedPetId || p._id === selectedPetId)?.species}
+                      />
+                      <Button type="button" size="sm" onClick={() => setLabOpen(false)}>Done</Button>
+                    </DialogContent>
+                  </Dialog>
 
                   {/* + Add Item Dropdown Menu */}
                   <DropdownMenu>
