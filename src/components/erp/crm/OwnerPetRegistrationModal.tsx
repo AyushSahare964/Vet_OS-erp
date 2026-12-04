@@ -158,6 +158,7 @@ interface Props {
   prefillPetName?: string | undefined;
   /** Pre-fills the owner's name when starting a brand-new owner + pet registration. */
   prefillOwnerName?: string | undefined;
+  prefillOwnerPhone?: string | undefined;
 }
 
 export function OwnerPetRegistrationModal({
@@ -169,6 +170,7 @@ export function OwnerPetRegistrationModal({
   registrationSource = "Walk-In",
   prefillPetName,
   prefillOwnerName,
+  prefillOwnerPhone,
 }: Props) {
   const { currentUser } = useErp();
   const [step, setStep] = useState<"owner" | "pets" | "success">("owner");
@@ -227,6 +229,7 @@ export function OwnerPetRegistrationModal({
       } else {
         setStep("owner");
         if (prefillOwnerName) setOwnerName(prefillOwnerName);
+        if (prefillOwnerPhone) setOwnerPhone(prefillOwnerPhone);
         if (prefillPetName) setPets([{ ...DEFAULT_PET_DRAFT(), name: prefillPetName }]);
       }
     }

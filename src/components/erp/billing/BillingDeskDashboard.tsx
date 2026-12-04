@@ -409,6 +409,13 @@ export function BillingDeskDashboard({
     return Math.max(0, (inv.totalAmount || 0) - (inv.amountPaid || 0));
   }
 
+  // Payment status from the amounts; inv.status holds workflow values like "Billed"
+  function invPayStatus(inv: any) {
+    if (!((inv.totalAmount || 0) > 0)) return "—";
+    if (invBalance(inv) <= 0.005) return "Paid";
+    return (Number(inv.amountPaid) || 0) > 0.005 ? "Partial" : "Unpaid";
+  }
+
   // Compute Primary Hitech Metrics (Matches Quick Info in Screenshot)
   // Selected date range (drives the register, the mode chart and the settled %)
   const totalSale = filteredInvoices.reduce((s, i) => s + (i.totalAmount || 0), 0);
@@ -957,11 +964,7 @@ export function BillingDeskDashboard({
   // Filtered invoices for table
   const tableInvoices = useMemo(() => {
     return filteredInvoices.filter((inv) => {
-      if (statusFilter !== "all") {
-        if (statusFilter === "Paid" && inv.status !== "Paid") return false;
-        if (statusFilter === "Unpaid" && inv.status !== "Unpaid") return false;
-        if (statusFilter === "Partially Paid" && inv.status !== "Partially Paid") return false;
-      }
+      if (statusFilter !== "all" && invPayStatus(inv) !== statusFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const match =
@@ -1825,14 +1828,14 @@ export function BillingDeskDashboard({
                                 <span
                                   className={cn(
                                     "text-[9px] font-bold px-1.5 py-0.2 rounded-full",
-                                    item.status === "Paid"
+                                    invPayStatus(item) === "Paid"
                                       ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
-                                      : item.status === "Partially Paid"
+                                      : invPayStatus(item) === "Partial"
                                       ? "bg-amber-500/10 text-amber-600 border border-amber-500/20"
                                       : "bg-rose-500/10 text-rose-600 border border-rose-500/20"
                                   )}
                                 >
-                                  {item.status || (due === 0 ? "Paid" : "Unpaid")}
+                                  {invPayStatus(item)}
                                 </span>
                               </div>
                               <div className="text-[10px] text-muted-foreground mt-0.5">
@@ -3377,7 +3380,7 @@ export function BillingDeskDashboard({
                 <SelectContent>
                   <SelectItem value="all">All Statuses</SelectItem>
                   <SelectItem value="Paid">Paid</SelectItem>
-                  <SelectItem value="Partially Paid">Partially Paid</SelectItem>
+                  <SelectItem value="Partial">Partially Paid</SelectItem>
                   <SelectItem value="Unpaid">Unpaid</SelectItem>
                 </SelectContent>
               </Select>
@@ -3470,8 +3473,7 @@ export function BillingDeskDashboard({
                           </td>
                           <td className="px-4 py-3 text-center whitespace-nowrap">
                             {(() => {
-                              const paid = Number(inv.amountPaid) || 0;
-                              const st = bal <= 0.005 && (inv.totalAmount || 0) > 0 ? "Paid" : paid > 0.005 ? "Partial" : (inv.totalAmount || 0) > 0 ? "Unpaid" : "—";
+                              const st = invPayStatus(inv);
                               return (
                                 <span
                                   className={cn(

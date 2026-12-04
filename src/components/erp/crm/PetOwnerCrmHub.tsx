@@ -57,6 +57,7 @@ import {
 } from "@/components/ui/dialog";
 import { OwnerPetRegistrationModal } from "./OwnerPetRegistrationModal";
 import { Patient360Profile } from "./Patient360Profile";
+import { EnquiryRegister } from "./EnquiryRegister";
 import { VisitWorkspaceModal } from "@/components/erp/clinical/VisitWorkspaceModal";
 import {
   listPetsWithOwnersFn,
@@ -72,7 +73,8 @@ import { cn } from "@/lib/utils";
 
 
 export function PetOwnerCrmHub() {
-  const [activeTab, setActiveTab] = useState<"pets" | "owners">("pets");
+  const [activeTab, setActiveTab] = useState<"pets" | "owners" | "enquiries">("pets");
+  const [enquiryPrefill, setEnquiryPrefill] = useState<{ name: string; phone: string } | null>(null);
   const [pets, setPets] = useState<any[]>([]);
   const [owners, setOwners] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -112,6 +114,11 @@ export function PetOwnerCrmHub() {
     setSelectedPetDetail(pets.find((p) => p.petId === deepPetId) ?? { petId: deepPetId });
     void navigate({ to: ".", search: (s: any) => ({ ...s, petId: undefined, petName: undefined }), replace: true } as any);
   }, [deepPetId, loading, pets]);
+
+  const deepTab = (useSearch({ strict: false }) as { tab?: string }).tab;
+  useEffect(() => {
+    if (deepTab === "enquiries") setActiveTab("enquiries");
+  }, [deepTab]);
 
   // ── Debounced server-side search ────────────────────────────────────────────
   // When a query is typed we re-fetch from the server (no limit, full DB scan)
@@ -361,7 +368,8 @@ export function PetOwnerCrmHub() {
     toast.success("CSV file exported");
   };
 
-  if (loading && pets.length === 0 && owners.length === 0) {
+  // Enquiries do not need pets or owners, so that tab never waits for them
+  if (activeTab !== "enquiries" && deepTab !== "enquiries" && loading && pets.length === 0 && owners.length === 0) {
     return (
       <Shell title="Pet &amp; Owner CRM">
         <HubSkeleton withChart />
@@ -388,9 +396,11 @@ export function PetOwnerCrmHub() {
             <Button variant="outline" size="sm" onClick={loadData} className="gap-1.5 text-xs font-semibold h-9">
               <RotateCcw className="size-3.5" /> Reset
             </Button>
-            <Button variant="outline" size="sm" onClick={exportCsv} className="gap-1.5 text-xs font-semibold h-9">
-              <Download className="size-3.5" /> Export
-            </Button>
+            {activeTab !== "enquiries" && (
+              <Button variant="outline" size="sm" onClick={exportCsv} className="gap-1.5 text-xs font-semibold h-9">
+                <Download className="size-3.5" /> Export
+              </Button>
+            )}
 
             {/* One way to create a pet: the owner is chosen or entered inside the same form */}
             <Button
@@ -455,6 +465,18 @@ export function PetOwnerCrmHub() {
               <span className={cn("text-[10px] px-1.5 py-0.2 rounded-full", activeTab === "owners" ? "bg-primary-foreground/20 text-white" : "bg-muted text-muted-foreground")}>
                 {owners.length}
               </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("enquiries")}
+              className={cn(
+                "flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl transition-all",
+                activeTab === "enquiries"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:bg-muted"
+              )}
+            >
+              Enquiries
             </button>
           </div>
 
@@ -759,6 +781,17 @@ export function PetOwnerCrmHub() {
           </motion.div>
         )}
 
+        {activeTab === "enquiries" && (
+          <EnquiryRegister
+            owners={owners}
+            ownersLoading={loading}
+            onRegister={(name, phone) => {
+              setEnquiryPrefill({ name, phone });
+              setShowRegModal(true);
+            }}
+          />
+        )}
+
         {/* ── Patient 360° Profile ─────────────────────────────────────────── */}
         <Patient360Profile
           open={Boolean(selectedPetDetail) && !showVisitModal}
@@ -778,8 +811,11 @@ export function PetOwnerCrmHub() {
           onClose={() => {
             setShowRegModal(false);
             setSelectedOwnerForNewPet(null);
+            setEnquiryPrefill(null);
           }}
           preselectedOwner={selectedOwnerForNewPet}
+          prefillOwnerName={enquiryPrefill?.name}
+          prefillOwnerPhone={enquiryPrefill?.phone}
           onRegistered={() => {
             void loadData();
           }}

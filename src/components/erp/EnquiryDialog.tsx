@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -9,17 +10,19 @@ import { addRowFn, getRowsFn } from "@/lib/mongodb/serverFns/rows";
 import { useErp } from "@/lib/erp/store";
 import { formatDisplayDate, todayIST } from "@/lib/utils/dateUtils";
 
-const MODULE = "enquiries"; // the app's existing generic row store (tenant-scoped); no new collection
+export const ENQUIRY_MODULE = "enquiries"; // the app's existing generic row store (tenant-scoped); no new collection
+export const ENQUIRIES_CHANGED = "enquiries-changed";
 
 /** Walk-in / phone enquiry: Name, Phone, Email, what they want. Saved in the generic row store, recent ones listed below. */
 export function EnquiryDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { currentUser } = useErp();
+  const navigate = useNavigate();
   const [form, setForm] = useState({ name: "", phone: "", email: "", notes: "" });
   const [recent, setRecent] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(() => {
-    getRowsFn({ data: { moduleId: MODULE } }).then((r) => setRecent((r ?? []).slice(0, 5))).catch(() => setRecent([]));
+    getRowsFn({ data: { moduleId: ENQUIRY_MODULE } }).then((r) => setRecent((r ?? []).slice(0, 5))).catch(() => setRecent([]));
   }, []);
   useEffect(() => {
     if (open) {
@@ -41,10 +44,11 @@ export function EnquiryDialog({ open, onClose }: { open: boolean; onClose: () =>
     }
     setSaving(true);
     try {
-      await addRowFn({ data: { moduleId: MODULE, row: { name: form.name.trim(), phone: form.phone.replace(/\D/g, "").slice(-10), email: form.email.trim(), notes: form.notes.trim(), date: todayIST(), takenBy: currentUser?.fullName ?? "", status: "Open" } } });
+      await addRowFn({ data: { moduleId: ENQUIRY_MODULE, row: { id: `ENQ-${Date.now()}`, name: form.name.trim(), phone: form.phone.replace(/\D/g, "").slice(-10), email: form.email.trim(), notes: form.notes.trim(), date: todayIST(), takenBy: currentUser?.fullName ?? "", status: "Open" } } });
       toast.success("Enquiry saved");
       setForm({ name: "", phone: "", email: "", notes: "" });
       load();
+      window.dispatchEvent(new Event(ENQUIRIES_CHANGED));
     } catch (e: any) {
       toast.error(e?.message || "Could not save the enquiry");
     } finally {
@@ -83,7 +87,20 @@ export function EnquiryDialog({ open, onClose }: { open: boolean; onClose: () =>
           </Button>
         </div>
         <div className="border-t border-border pt-3">
-          <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">Recent enquiries</p>
+          <div className="mb-1.5 flex items-center justify-between">
+            <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Recent enquiries</p>
+            <Button
+              variant="link"
+              size="sm"
+              className="h-auto p-0 text-xs"
+              onClick={() => {
+                onClose();
+                void navigate({ to: "/m/$moduleId", params: { moduleId: "crm-pets" }, search: { tab: "enquiries" } as never });
+              }}
+            >
+              View all &amp; download
+            </Button>
+          </div>
           <ul className="space-y-1 text-xs">
             {recent.map((r, i) => (
               <li key={i} className="flex justify-between gap-3 rounded-md bg-muted/40 px-2.5 py-1.5">
