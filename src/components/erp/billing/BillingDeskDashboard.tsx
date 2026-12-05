@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { deleteInvoiceFn } from "@/lib/mongodb/serverFns/billing";
+import { deleteInvoiceFn, listInvoicesFn } from "@/lib/mongodb/serverFns/billing";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Eye,
@@ -116,6 +116,34 @@ import { listBillDraftsFn, deleteBillDraftFn, type PurchaseBillDraft } from "@/l
 export type RegisterTab =
   | "invoices" | "quotations" | "creditNotes" | "payments" | "purchases" | "purchaseOrders" | "expenses" | "suppliers" | "clients";
 
+/** Invoices matching a server-side filter; null while loading. Refetches when `reloadOn` changes. */
+function useInvoiceRows(filter: { query?: string; startDate?: string; endDate?: string } | null, reloadOn: unknown) {
+  const key = filter ? JSON.stringify(filter) : "";
+  const [result, setResult] = useState<{ key: string; rows: any[] }>({ key: "", rows: [] });
+  useEffect(() => {
+    if (!key) return;
+    let stale = false;
+    const data = JSON.parse(key);
+    const t = setTimeout(
+      () => {
+        listInvoicesFn({ data })
+          .then((rows) => !stale && setResult({ key, rows: rows || [] }))
+          .catch(() => {
+            if (stale) return;
+            setResult({ key, rows: [] });
+            toast.error("Failed to load invoices");
+          });
+      },
+      data.query ? 300 : 0, // debounce typing
+    );
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [key, reloadOn]);
+  return key && result.key === key ? result.rows : null;
+}
+
 interface BillingDeskDashboardProps {
   invoices: any[];
   loading?: boolean;
@@ -131,7 +159,7 @@ interface BillingDeskDashboardProps {
   /** Opens the receive / check-items (GRN) step for a purchase order. */
   onReceivePurchaseOrder?: (po: ClinicPurchaseOrderRecord) => void;
   onAddExpense: () => void;
-  onPaymentIn: (invoiceNo?: string) => void;
+  onPaymentIn: (invoiceNo?: string, invoice?: any) => void;
   onPaymentOut: () => void;
   onAddCustomer: () => void;
   onAddSupplier?: () => void;
@@ -392,16 +420,23 @@ export function BillingDeskDashboard({
     return () => clearInterval(timer);
   }, []);
 
+  // Invoices for the selected dates come from the server (a month at a time by default); `invoices` only holds the
+  // latest 100. A search looks across all months.
+  const rangeRows = useInvoiceRows({ startDate: dateRange.from, endDate: dateRange.to }, invoices);
+  const registerSearch = registerTab === "invoices" ? searchQuery.trim() : "";
+  const searchRows = useInvoiceRows(registerSearch ? { query: registerSearch } : null, invoices);
+  const registerLoading = loading || (registerSearch ? !searchRows : !rangeRows);
+
   // Filter invoices for selected date range
   const filteredInvoices = useMemo(() => {
-    return invoices.filter((inv) => {
+    return (rangeRows ?? invoices).filter((inv) => {
       const d = inv.date || inv.createdAt?.slice(0, 10);
       if (!d) return true;
       if (dateRange.from && d < dateRange.from) return false;
       if (dateRange.to && d > dateRange.to) return false;
       return true;
     });
-  }, [invoices, dateRange]);
+  }, [invoices, rangeRows, dateRange]);
 
   // Balance helper
   function invBalance(inv: any) {
@@ -811,6 +846,9 @@ export function BillingDeskDashboard({
     }));
   }, [invoices]);
 
+  const quickInvoiceQuery = searchScope === "Invoice" ? quickSearchQuery.trim() : "";
+  const quickRows = useInvoiceRows(quickInvoiceQuery ? { query: quickInvoiceQuery } : null, invoices);
+
   // Real-time dynamic search results across the selected scope
   const dynamicSearchResults = useMemo(() => {
     const q = quickSearchQuery.trim().toLowerCase();
@@ -870,6 +908,7 @@ export function BillingDeskDashboard({
 
     if (searchScope === "Invoice") {
       const all = invoices || [];
+      const hits = quickRows ?? [];
       if (!q) {
         return {
           isDefault: true,
@@ -878,15 +917,7 @@ export function BillingDeskDashboard({
           totalCount: all.length,
         };
       }
-      const matched = all.filter((inv) => {
-        return (
-          inv.invoiceNo?.toLowerCase().includes(q) ||
-          inv.ownerName?.toLowerCase().includes(q) ||
-          inv.ownerPhone?.toLowerCase().includes(q) ||
-          inv.petName?.toLowerCase().includes(q) ||
-          inv.doctorName?.toLowerCase().includes(q)
-        );
-      });
+      const matched = hits;
       return {
         isDefault: false,
         label: `Found ${matched.length} Invoice${matched.length === 1 ? "" : "s"}`,
@@ -921,22 +952,23 @@ export function BillingDeskDashboard({
     }
 
     return { isDefault: true, label: "", items: [], totalCount: 0 };
-  }, [quickSearchQuery, searchScope, medicines, batches, invoices, clientList]);
+  }, [quickSearchQuery, searchScope, medicines, batches, invoices, clientList, quickRows]);
 
   // Search Execute
-  const handleExecuteQuickSearch = () => {
+  const handleExecuteQuickSearch = async () => {
     if (!quickSearchQuery.trim()) {
       setSearchFeedback(null);
       return;
     }
     const q = quickSearchQuery.toLowerCase();
     if (searchScope === "Invoice") {
-      const match = invoices.find((i) => i.invoiceNo?.toLowerCase().includes(q));
+      const found: any[] = await listInvoicesFn({ data: { query: quickSearchQuery } }).catch(() => []);
+      const match = found.find((i) => i.invoiceNo?.toLowerCase().includes(q)) ?? found[0];
       if (match) {
         onViewInvoice(match);
         setSearchFeedback(`Found & opened invoice ${match.invoiceNo}`);
       } else {
-        setSearchFeedback(`No exact invoice number found for "${quickSearchQuery}"`);
+        setSearchFeedback(`No invoice found for "${quickSearchQuery}"`);
       }
     } else if (searchScope === "Client") {
       const match = invoices.find(
@@ -963,21 +995,9 @@ export function BillingDeskDashboard({
 
   // Filtered invoices for table
   const tableInvoices = useMemo(() => {
-    return filteredInvoices.filter((inv) => {
-      if (statusFilter !== "all" && invPayStatus(inv) !== statusFilter) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const match =
-          inv.invoiceNo?.toLowerCase().includes(q) ||
-          inv.ownerName?.toLowerCase().includes(q) ||
-          inv.ownerPhone?.toLowerCase().includes(q) ||
-          inv.petName?.toLowerCase().includes(q) ||
-          inv.doctorName?.toLowerCase().includes(q);
-        if (!match) return false;
-      }
-      return true;
-    });
-  }, [filteredInvoices, statusFilter, searchQuery]);
+    const rows = registerSearch ? (searchRows ?? []) : filteredInvoices;
+    return statusFilter === "all" ? rows : rows.filter((inv) => invPayStatus(inv) === statusFilter);
+  }, [filteredInvoices, searchRows, registerSearch, statusFilter]);
 
   const dueInvoices = useMemo(() => {
     return filteredInvoices.filter((i) => invBalance(i) > 0);
@@ -3365,12 +3385,26 @@ export function BillingDeskDashboard({
               <div className="relative min-w-[260px] flex-1">
                 <Search className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
-                  placeholder="Search invoice #, client name, pet, mobile, or doctor..."
+                  placeholder="Search all months: invoice #, client, pet, mobile, date or amount..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="h-8 pl-8 text-xs bg-card"
                 />
               </div>
+              <Input
+                type="month"
+                aria-label="Show one month"
+                title="Show one month"
+                value={dateRange.from?.slice(0, 7) === dateRange.to?.slice(0, 7) ? (dateRange.from?.slice(0, 7) ?? "") : ""}
+                onChange={(e) => {
+                  const ym = e.target.value;
+                  if (!ym) return;
+                  const [y, m] = ym.split("-").map(Number) as [number, number];
+                  setSearchQuery("");
+                  setDateRange({ from: `${ym}-01`, to: `${ym}-${new Date(y, m, 0).getDate()}`, preset: "CUSTOM" });
+                }}
+                className="h-8 w-40 text-xs bg-card"
+              />
               <DateRangeFilter value={dateRange} onChange={setDateRange} compact />
 
               <Select value={statusFilter} onValueChange={setStatusFilter}>
@@ -3404,7 +3438,7 @@ export function BillingDeskDashboard({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {loading ? (
+                  {registerLoading ? (
                     <tr>
                       <td colSpan={10} className="py-12 text-center text-muted-foreground">
                         <div className="flex flex-col items-center justify-center gap-2">
@@ -3508,7 +3542,7 @@ export function BillingDeskDashboard({
                                 <Button
                                   variant="outline"
                                   size="sm"
-                                  onClick={() => onPaymentIn(inv.invoiceNo)}
+                                  onClick={() => onPaymentIn(inv.invoiceNo, inv)}
                                   className="h-7 px-2 text-[11px] font-semibold text-emerald-600 border-emerald-600/30 hover:bg-emerald-500/10 gap-1"
                                 >
                                   <CreditCard className="size-3" />

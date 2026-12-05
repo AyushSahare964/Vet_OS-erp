@@ -37,10 +37,11 @@ export function InvoicePrintView({ visit, open, onClose }: Props) {
       : visit?.amountPaid > 0
       ? [
           {
-            mode: visit?.paymentMode || "UPI",
+            // imported old bills do not record how they were paid
+            mode: visit?.paymentMode || (visit?.visitId?.startsWith("IMP-") ? "—" : "UPI"),
             amount: visit?.amountPaid,
             timestamp: visit?.date,
-            recordedBy: visit?.doctorName || "Cashier",
+            recordedBy: visit?.doctorName || (visit?.visitId?.startsWith("IMP-") ? "—" : "Cashier"),
             trxRef: visit?.trxRef,
           },
         ]
@@ -121,13 +122,13 @@ export function InvoicePrintView({ visit, open, onClose }: Props) {
               <p className="text-gray-500 font-bold uppercase text-[10px]">Billed To (Client)</p>
               <p className="font-bold text-sm text-gray-900">{visit?.ownerName}</p>
               <p className="text-gray-600">Phone: {visit?.ownerPhone}</p>
-              <p className="text-gray-600">Owner ID: <span className="font-mono">{visit?.ownerId}</span></p>
+              {visit?.ownerId !== "IMPORTED" && <p className="text-gray-600">Owner ID: <span className="font-mono">{visit?.ownerId}</span></p>}
             </div>
             <div>
               <p className="text-gray-500 font-bold uppercase text-[10px]">Patient Details</p>
               <p className="font-bold text-sm text-gray-900">{visit?.petName}</p>
               <p className="text-gray-600">{visit?.species} · {visit?.breed}</p>
-              <p className="text-gray-600">Patient UID: <span className="font-mono">{visit?.petId}</span></p>
+              {visit?.petId !== "IMPORTED" && <p className="text-gray-600">Patient UID: <span className="font-mono">{visit?.petId}</span></p>}
             </div>
           </div>
 

@@ -8,6 +8,7 @@ import { restoreInvoiceStock } from "@/lib/mongodb/stockReceipt";
 import { PaymentDocModel } from "@/lib/mongodb/models/PaymentDoc";
 import { ExpenseModel } from "@/lib/mongodb/models/Expense";
 import { SupplierPaymentModel } from "@/lib/mongodb/models/SupplierPayment";
+import { invoiceSearchClauses } from "@/lib/utils/invoiceSearch";
 import { tallyDayCash, type CashEntry } from "@/lib/utils/moneyUtils";
 
 function toPlain<T>(v: any): T {
@@ -71,22 +72,27 @@ export const listInvoicesFn = createServerFn({ method: "GET" })
     const queryObj: any = {};
 
     // Text search
-    if (filter.query?.trim()) {
-      const q = filter.query.trim();
-      queryObj.$or = [
-        { invoiceNo: { $regex: q, $options: "i" } },
-        { petName: { $regex: q, $options: "i" } },
-        { petId: { $regex: q, $options: "i" } },
-        { ownerName: { $regex: q, $options: "i" } },
-        { ownerPhone: { $regex: q, $options: "i" } },
-      ];
+    const clauses = invoiceSearchClauses(filter.query ?? "");
+    if (clauses.length) queryObj.$or = clauses;
+
+    if (filter.startDate || filter.endDate) {
+      queryObj.date = {
+        ...(filter.startDate ? { $gte: filter.startDate } : {}),
+        ...(filter.endDate ? { $lte: filter.endDate } : {}),
+      };
     }
 
     // Status filter
     if (filter.status && filter.status !== "all") {
       queryObj.status = filter.status;
     }
-    const invoices = await ClinicalVisit.find(queryObj).sort({ createdAt: -1, date: -1 }).limit(100).lean();
+    // A date range or search returns everything that matches; the unfiltered "recent" list stays at 100.
+    // ponytail: hard cap of 2000 rows, paginate if one range ever holds more.
+    const narrowed = clauses.length > 0 || !!queryObj.date;
+    const invoices = await ClinicalVisit.find(queryObj)
+      .sort(narrowed ? { date: -1, createdAt: -1 } : { createdAt: -1, date: -1 })
+      .limit(narrowed ? 2000 : 100)
+      .lean();
     return toPlain<any[]>(invoices);
   }));
 

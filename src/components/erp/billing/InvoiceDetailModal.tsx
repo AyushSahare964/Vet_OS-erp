@@ -217,9 +217,11 @@ export function InvoiceDetailModal({ open, onClose, invoice, onUpdated, onDelete
                   <span className="text-muted-foreground flex items-center gap-1 text-[11px]"><Dog className="size-3" /> Pet Name:</span>
                   <strong className="text-foreground capitalize flex items-center gap-1.5">
                     {invoice.petName}
+                    {invoice.petId !== "IMPORTED" && (
                     <Badge variant="outline" className="font-mono text-[10px] py-0 bg-primary/10 text-primary border-primary/20">
                       {invoice.petId}
                     </Badge>
+                    )}
                   </strong>
                 </div>
 
