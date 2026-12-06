@@ -7,7 +7,7 @@ import { getIcon } from "@/components/erp/icon";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useErp } from "@/lib/erp/store";
 import { baseModuleIds } from "@/lib/erp/config";
-import { MENU, tabsFor, type MenuItem } from "@/components/doctor/layout/menuConfig";
+import { MENU, RECORDS_VIEWS, tabsFor, type MenuItem } from "@/components/doctor/layout/menuConfig";
 
 import { InventoryHub } from "@/components/erp/inventory/InventoryHub";
 import { AccountsHub } from "@/components/erp/accounts/AccountsHub";
@@ -68,7 +68,8 @@ function TabBody({ hubId, tab, sub, go, goSub }: { hubId: string; tab: string; s
     case "communication:documents": return <DocumentsTab sub={sub} go={(s) => goSub("communication", "documents", s)} />;
     case "communication:reports": return <ClinicalReportsHub initialMode="medical-records" initialTab="all-reports" />;
     case "communication:reminders": return <RemindersList />;
-    case "business:main": return <ClinicalReportsHub initialMode="analytics" />;
+    case "business:analytics": return <ClinicalReportsHub key={`analytics-${sub ?? ""}`} initialMode="analytics" hideModeSwitch initialAnalyticsTab={sub} />;
+    case "business:records": return <ClinicalReportsHub key={`records-${sub ?? ""}`} initialMode="medical-records" hideModeSwitch initialTab={RECORDS_VIEWS.find((v) => v.id === sub)?.id ?? "all-reports"} />;
     case "inventory:inventory": return <InventoryHub key={sub} initialTab={(INV_SUBS.includes(sub ?? "") ? sub : "catalogue") as InvSub} />;
     case "inventory:purchases": return <PatientBillingHub initialRegisterTab="purchases" />;
     case "inventory:suppliers": return <PatientBillingHub initialRegisterTab="suppliers" />;

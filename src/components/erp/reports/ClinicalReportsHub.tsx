@@ -38,6 +38,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { ANALYTICS_VIEWS } from "@/components/doctor/layout/menuConfig";
 import { ViewReportModal } from "./ViewReportModal";
 import { UploadDocumentModal } from "./UploadDocumentModal";
 import { PatientSpecificDossier } from "./PatientSpecificDossier";
@@ -50,7 +51,6 @@ import { cn } from "@/lib/utils";
 // Analytics Sub-Components
 import { type AnalyticsTabId, type DrilldownTarget } from "./analytics/analyticsTypes";
 import { AnalyticsFilterBar } from "./analytics/AnalyticsFilterBar";
-import { InsightsBanner } from "./analytics/InsightsBanner";
 import { DrilldownDetailModal } from "./analytics/DrilldownDetailModal";
 import { exportAnalyticsCsv } from "./analytics/analyticsExport";
 import { AnalyticsOverviewTab } from "./analytics/AnalyticsOverviewTab";
@@ -62,32 +62,24 @@ import { PaymentAnalysisTab } from "./analytics/PaymentAnalysisTab";
 import { LaboratoryAnalyticsTab } from "./analytics/LaboratoryAnalyticsTab";
 import { InventoryAnalyticsTab } from "./analytics/InventoryAnalyticsTab";
 import { SupplierStockTab } from "./analytics/SupplierStockTab";
-import { ClinicalAnalyticsTab } from "./analytics/ClinicalAnalyticsTab";
 import { QuotationsRegisterView } from "./QuotationsRegisterView";
 import { QuotationModal } from "@/components/erp/billing/QuotationModal";
 
 type HubMode = "analytics" | "medical-records";
 type ReportsTab = "all-reports" | "patient-dossier" | "upload-documents" | "quotations";
 
-const ANALYTICS_TABS: { id: AnalyticsTabId; label: string; icon: any }[] = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "pets", label: "Pets", icon: Dog },
-  { id: "clients", label: "Clients", icon: Users },
-  { id: "appointments", label: "Appointments", icon: Calendar },
-  { id: "billing", label: "Billing & Revenue", icon: DollarSign },
-  { id: "payments", label: "Payment Analysis", icon: CreditCard },
-  { id: "laboratory", label: "Laboratory", icon: FlaskConical },
-  { id: "inventory", label: "Inventory & Stock", icon: Package },
-  { id: "suppliers", label: "Supplier Stock", icon: Truck },
-  { id: "clinical", label: "Clinical Records", icon: Stethoscope },
-];
+const TAB_ICONS: Record<AnalyticsTabId, any> = {
+  overview: LayoutDashboard, pets: Dog, clients: Users, appointments: Calendar, billing: DollarSign,
+  payments: CreditCard, laboratory: FlaskConical, inventory: Package, suppliers: Truck,
+};
+const ANALYTICS_TABS = ANALYTICS_VIEWS.map((v) => ({ id: v.id as AnalyticsTabId, label: v.label, icon: TAB_ICONS[v.id as AnalyticsTabId] }));
 
-export function ClinicalReportsHub({ initialMode = "analytics", initialTab = "all-reports" }: { initialMode?: HubMode; initialTab?: ReportsTab } = {}) {
+export function ClinicalReportsHub({ initialMode = "analytics", initialTab = "all-reports", hideModeSwitch = false, initialAnalyticsTab }: { initialMode?: HubMode; initialTab?: ReportsTab; hideModeSwitch?: boolean; initialAnalyticsTab?: string | undefined } = {}) {
   // Top-Level Mode: Analytics vs Medical Records
   const [hubMode, setHubMode] = useState<HubMode>(initialMode);
 
   // ── ANALYTICS STATE ──────────────────────────────────────────────────────────
-  const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTabId>("overview");
+  const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTabId>(ANALYTICS_TABS.some((t) => t.id === initialAnalyticsTab) ? (initialAnalyticsTab as AnalyticsTabId) : "overview");
   const [analyticsData, setAnalyticsData] = useState<AnalyticsResponse | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [dateRange, setDateRange] = useState("all");
@@ -233,7 +225,7 @@ export function ClinicalReportsHub({ initialMode = "analytics", initialTab = "al
     <Shell title="Reports & Analytics Central Hub">
       <div className="mx-auto max-w-[1550px] space-y-6">
         {/* Top Header & Master Mode Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className={cn("flex flex-wrap items-center justify-between gap-4", hideModeSwitch && "hidden")}>
           <div className="flex items-center gap-3">
             <span className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary font-bold shadow-xs">
               {hubMode === "analytics" ? <BarChart3 className="size-6" /> : <FileText className="size-6" />}
@@ -311,11 +303,6 @@ export function ClinicalReportsHub({ initialMode = "analytics", initialTab = "al
               onExportCsv={handleExportCsv}
             />}
 
-            {/* Dynamic Rule Evaluation Insights Banner */}
-            {analyticsTab !== "suppliers" && analyticsData?.insights && analyticsData.insights.length > 0 && (
-              <InsightsBanner insights={analyticsData.insights} />
-            )}
-
             {/* 10 Specialized Analytics Sub-Tabs */}
             <div className="flex items-center gap-1.5 border-b border-border pb-2 overflow-x-auto scrollbar-none">
               {ANALYTICS_TABS.map((tab) => {
@@ -386,9 +373,6 @@ export function ClinicalReportsHub({ initialMode = "analytics", initialTab = "al
                   )}
                   {analyticsTab === "inventory" && (
                     <InventoryAnalyticsTab data={analyticsData} onDrilldown={setDrilldownTarget} />
-                  )}
-                  {analyticsTab === "clinical" && (
-                    <ClinicalAnalyticsTab data={analyticsData} onDrilldown={setDrilldownTarget} />
                   )}
                 </motion.div>
               </AnimatePresence>

@@ -24,6 +24,8 @@ import { PartyModel } from "@/lib/mongodb/models/Party";
 import { SupplierModel } from "@/lib/mongodb/models/Supplier";
 import { StaffLedgerEntryModel } from "@/lib/mongodb/models/StaffLedgerEntry";
 import { StockBatch } from "@/lib/mongodb/models/StockBatch";
+import { InventoryItem } from "@/lib/mongodb/models/InventoryItem";
+import { batchUnitPrice } from "@/lib/inventory/packagingUtils";
 import { User } from "@/lib/mongodb/models/User";
 import { signedOpening } from "@/lib/ledger/buildLedger";
 import { fyBounds, fyCodeFor } from "@/lib/finance/fyUtils";
@@ -395,8 +397,14 @@ async function loadPosition(asOf: string, branchId: string): Promise<Position> {
   }));
 
   const stock: StockFact = { value: 0, expiredValue: 0, batches: 0 };
+  const stockItems = await InventoryItem.find({ itemCode: { $in: [...new Set(batches.map((b: any) => b.itemCode))] } })
+    .select("itemCode defaultPurchasePrice packagingHierarchy")
+    .lean();
+  const itemOf = new Map<string, any>(stockItems.map((i: any) => [i.itemCode, i]));
   for (const b of batches) {
-    const value = num(b.qty) * (num(b.purchasePricePerUnit) + num(b.landingCostPerUnit));
+    const it = itemOf.get(b.itemCode);
+    const unit = batchUnitPrice(num(b.purchasePricePerUnit), num(it?.defaultPurchasePrice), it?.packagingHierarchy);
+    const value = num(b.qty) * (unit + num(b.landingCostPerUnit));
     const expired = b.status === "Expired" || (!!b.expiryDate && b.expiryDate < today);
     if (expired) stock.expiredValue += value;
     else stock.value += value;

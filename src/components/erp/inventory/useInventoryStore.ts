@@ -49,7 +49,7 @@ export type BatchStatus = "Active" | "Exhausted" | "Rejected" | "Expired";
 
 // Re-export from packagingUtils so consumers only need one import
 export type { PackagingHierarchy } from "@/lib/inventory/packagingUtils";
-import { getDefaultHierarchy } from "@/lib/inventory/packagingUtils";
+import { getDefaultHierarchy, normalizeHierarchy } from "@/lib/inventory/packagingUtils";
 
 export interface UomConversion {
   uom: string;
@@ -601,6 +601,8 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
             new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
           const effectiveBatchNo = (m as any).batchNo || `OPN-${newItem.itemCode}`;
           const batchCode = `B-OPEN-${Date.now()}`;
+          const openingUnitPrice =
+            (m.defaultPurchasePrice || 0) / (normalizeHierarchy(m.packagingHierarchy)?.baseUnitsPerPurchase || 1);
 
           const openBatch: Batch = {
             id: batchCode,
@@ -621,12 +623,13 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
             rejectedQty: 0,
             rejectionReason: "",
             qty: m.currentStock!,
-            purchasePrice: m.defaultPurchasePrice || 0,
-            purchasePricePerUnit: m.defaultPurchasePrice || 0,
+            // item price is per purchase unit (strip/box); a batch stores the price of one base unit (tablet)
+            purchasePrice: openingUnitPrice,
+            purchasePricePerUnit: openingUnitPrice,
             landingCost: 0,
             landingCostPerUnit: 0,
             gstOnPurchase: m.gstRate || 0,
-            totalValue: m.currentStock! * (m.defaultPurchasePrice || 0),
+            totalValue: m.currentStock! * openingUnitPrice,
             storageLocation: m.storageLocation || "",
             qualityChecked: true,
             qcInspectorName: "System",

@@ -17,7 +17,9 @@ import {
   Boxes,
   CalendarClock,
   Receipt,
+  Camera,
 } from "lucide-react";
+import { ProfilePhotoDialog } from "@/components/erp/ProfilePhotoDialog";
 import { useState, useEffect, useRef, useContext, type ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -425,6 +427,7 @@ function BranchStatus() {
 function Topbar({ title, onMenu }: { title: string; onMenu?: (() => void) | undefined }) {
   const navigate = useNavigate();
   const { role, roleId, setRoleId, currentUser, clinicBranding, logout } = useErp();
+  const [photoOpen, setPhotoOpen] = useState(false);
   const trialDaysLeft = clinicBranding?.subscriptionStatus === "TRIAL" && clinicBranding.trialEndsAt
     ? getPlanTimeline({ trialEndsAt: clinicBranding.trialEndsAt, subscriptionStatus: "TRIAL" }).daysLeft
     : null;
@@ -592,9 +595,13 @@ function Topbar({ title, onMenu }: { title: string; onMenu?: (() => void) | unde
 
         <DropdownMenu>
           <DropdownMenuTrigger className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-left hover:bg-muted transition-colors outline-none focus:ring-2 focus:ring-primary/20">
-            <span className="flex size-7 items-center justify-center rounded-full bg-primary text-[0.68rem] font-bold text-primary-foreground shadow-xs">
-              {currentUser?.initials || role.initials}
-            </span>
+            {currentUser?.avatarUrl ? (
+              <img src={currentUser.avatarUrl} alt="" className="size-7 rounded-full object-cover shadow-xs" />
+            ) : (
+              <span className="flex size-7 items-center justify-center rounded-full bg-primary text-[0.68rem] font-bold text-primary-foreground shadow-xs">
+                {currentUser?.initials || role.initials}
+              </span>
+            )}
             <span className="hidden sm:block">
               <span className="block text-xs font-semibold leading-tight truncate max-w-[130px]">
                 {currentUser?.fullName || role.person}
@@ -607,9 +614,13 @@ function Topbar({ title, onMenu }: { title: string; onMenu?: (() => void) | unde
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-72 p-2">
             <div className="flex items-center gap-3 p-2 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200/80">
-              <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-sm font-bold text-primary-foreground shadow-sm">
-                {currentUser?.initials || role.initials}
-              </span>
+              {currentUser?.avatarUrl ? (
+                <img src={currentUser.avatarUrl} alt="" className="size-10 rounded-xl object-cover shadow-sm" />
+              ) : (
+                <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-sm font-bold text-primary-foreground shadow-sm">
+                  {currentUser?.initials || role.initials}
+                </span>
+              )}
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-bold text-navy truncate">
                   {currentUser?.fullName || role.person}
@@ -658,6 +669,11 @@ function Topbar({ title, onMenu }: { title: string; onMenu?: (() => void) | unde
 
             {USE_FLOATING_SHELL && <BranchStatus />}
 
+            <DropdownMenuItem onSelect={() => setPhotoOpen(true)} className="text-xs cursor-pointer flex items-center gap-2 rounded-lg py-2">
+              <Camera className="size-3.5" />
+              <span>{currentUser?.avatarUrl ? "Change / remove profile photo" : "Add profile photo"}</span>
+            </DropdownMenuItem>
+
             <DropdownMenuItem 
               onClick={handleLogout}
               className="text-xs text-destructive cursor-pointer flex items-center gap-2 rounded-lg py-2"
@@ -668,6 +684,7 @@ function Topbar({ title, onMenu }: { title: string; onMenu?: (() => void) | unde
           </DropdownMenuContent>
 
         </DropdownMenu>
+        <ProfilePhotoDialog open={photoOpen} onOpenChange={setPhotoOpen} />
         {!isPlatform && !["plan_professional", "plan_enterprise"].includes(clinicBranding?.planId ?? "") && (
           <Link
             to="/pricing"

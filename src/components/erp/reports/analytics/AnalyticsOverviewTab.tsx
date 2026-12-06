@@ -89,7 +89,7 @@ export function AnalyticsOverviewTab({ data, onDrilldown }: Props) {
           </div>
 
           <div
-            onClick={() => onDrilldown({ title: "Gross Revenue Overview", type: "Revenue", data: billingRevenue.serviceLineRevenue })}
+            onClick={() => onDrilldown({ title: "Total Billed", type: "Billed", data: billingRevenue.billedRows })}
             className="cursor-pointer transition-transform hover:scale-[1.02]"
           >
             <KpiCard
@@ -119,7 +119,11 @@ export function AnalyticsOverviewTab({ data, onDrilldown }: Props) {
           </div>
 
           <div
-            onClick={() => onDrilldown({ title: "Inventory Valuation Overview", type: "Inventory", data: data.inventorySales.categorySplit })}
+            onClick={() => onDrilldown({
+              title: "Inventory Valuation Overview",
+              type: "Inventory",
+              data: data.inventorySales.valuationRows,
+            })}
             className="cursor-pointer transition-transform hover:scale-[1.02]"
           >
             <KpiCard

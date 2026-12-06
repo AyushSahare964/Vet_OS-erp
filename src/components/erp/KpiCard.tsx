@@ -86,10 +86,12 @@ export function KpiCard({ kpi, index = 0, icon, onSelect, active }: { kpi: Kpi; 
   const target = kpi.module ?? kpiModuleFor(kpi.label);
   const activate = () => {
     if (onSelect) return onSelect();
+    // Analytics dashboard cards open their own drill-down popup; never jump to another module from there.
+    if (pathname.startsWith("/m/business")) return;
     if (target && pathname !== `/m/${target}`) return void navigate({ to: "/m/$moduleId", params: { moduleId: target } });
     const table = document.querySelector("main table, table");
     if (table) table.scrollIntoView({ behavior: "smooth", block: "start" });
-    else setOpen(true);
+    else if (rows.length > 0) setOpen(true);
   };
 
   return (

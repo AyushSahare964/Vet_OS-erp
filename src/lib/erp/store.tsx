@@ -49,6 +49,8 @@ interface ErpContextValue {
   currentUser: UserProfile | null;
   clinicBranding: ClinicBranding | null;
   refreshClinicBranding: () => Promise<void>;
+  /** Re-read the signed-in user (e.g. after changing their profile photo). */
+  refreshCurrentUser: () => Promise<void>;
   isAuthenticated: boolean;
   isLoadingAuth: boolean;
   login: (credentials: LoginCredentials) => Promise<AuthResponse>;
@@ -68,6 +70,7 @@ const defaultErpContext: ErpContextValue = {
   currentUser: null,
   clinicBranding: null,
   refreshClinicBranding: async () => {},
+  refreshCurrentUser: async () => {},
   isAuthenticated: false,
   isLoadingAuth: false,
   login: async (credentials: LoginCredentials) => AuthService.login(credentials),
@@ -128,6 +131,11 @@ export function ErpProvider({ children }: { children: ReactNode }) {
       .catch(() => { /* network error — stay logged out */ })
       .finally(() => setIsLoadingAuth(false));
   }, [loadClinicBranding]);
+
+  const refreshCurrentUser = useCallback(async () => {
+    const user = await AuthService.refreshCurrentUser();
+    if (user) setCurrentUser(user);
+  }, []);
 
   // ─── Role ───────────────────────────────────────────────────────────────
 
@@ -252,6 +260,7 @@ export function ErpProvider({ children }: { children: ReactNode }) {
       currentUser,
       clinicBranding,
       refreshClinicBranding: loadClinicBranding,
+      refreshCurrentUser,
       isAuthenticated: Boolean(currentUser),
       isLoadingAuth,
       login,

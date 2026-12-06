@@ -94,7 +94,7 @@ export function AnalyticsFilterBar({
           )}
 
           {/* Contextual Filters based on active tab */}
-          {(activeTab === "appointments" || activeTab === "clinical") && (
+          {activeTab === "appointments" && (
             <Select value={doctorFilter} onValueChange={onDoctorFilterChange}>
               <SelectTrigger className="w-[170px] text-xs h-8 bg-background font-medium">
                 <SelectValue placeholder="All Clinicians" />
@@ -105,7 +105,7 @@ export function AnalyticsFilterBar({
             </Select>
           )}
 
-          {(activeTab === "billing" || activeTab === "inventory" || activeTab === "clinical") && (
+          {(activeTab === "billing" || activeTab === "inventory") && (
             <Select value={categoryFilter} onValueChange={onCategoryFilterChange}>
               <SelectTrigger className="w-[170px] text-xs h-8 bg-background font-medium">
                 <SelectValue placeholder="All Categories" />

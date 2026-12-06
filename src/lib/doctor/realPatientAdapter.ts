@@ -26,18 +26,15 @@ export function adaptMongoPatientToDoctorPet(p360: any): Pet {
   let visitVacDate = "";
   let visitVacNextDue = "";
   for (const v of visits) {
-    const inj = (v.prescriptionData?.injectables || []).find((it: any) =>
-      VACCINE_RX.test(String(it.name || ""))
-    );
-    const item = (v.items || []).find(
-      (it: any) => it.lineType === "Vaccine" || VACCINE_RX.test(String(it.name || ""))
-    );
-    const med = (v.prescriptionData?.prescribedMedicines || []).find((it: any) =>
-      VACCINE_RX.test(String(it.medicineName || it.name || ""))
-    );
-    const matched = inj || item || med;
-    if (matched) {
-      visitVacName = matched.name || matched.medicineName || "Vaccine";
+    const names = [
+      ...(v.prescriptionData?.injectables || []).filter((it: any) => VACCINE_RX.test(String(it.name || ""))),
+      ...(v.items || []).filter((it: any) => it.lineType === "Vaccine" || VACCINE_RX.test(String(it.name || ""))),
+      ...(v.prescriptionData?.prescribedMedicines || []).filter((it: any) =>
+        VACCINE_RX.test(String(it.medicineName || it.name || ""))
+      ),
+    ].map((m: any) => m.name || m.medicineName || "Vaccine");
+    if (names.length) {
+      visitVacName = [...new Set(names)].join(", ");
       visitVacDate = v.date ? String(v.date).slice(0, 10) : "";
       visitVacNextDue =
         v.nextVaccineDate ||

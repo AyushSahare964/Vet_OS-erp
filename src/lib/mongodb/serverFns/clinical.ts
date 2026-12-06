@@ -1338,7 +1338,8 @@ export const finalizeVisitAndBillFn = createServerFn({ method: "POST" })
       mode: data.paymentMode,
       amount: data.amountPaid,
       trxRef: data.trxRef || undefined,
-      timestamp: new Date().toISOString(),
+      // Use the bill date the user picked (keep current time of day)
+      timestamp: data.date ? `${data.date.slice(0, 10)}T${new Date().toISOString().slice(11)}` : new Date().toISOString(),
       recordedBy: data.recordedBy || data.doctorName || "Cashier",
       notes: data.notes || undefined,
     };

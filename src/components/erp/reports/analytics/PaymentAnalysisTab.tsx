@@ -97,8 +97,8 @@ export function PaymentAnalysisTab({ data, onDrilldown }: Props) {
               onClick={() =>
                 onDrilldown({
                   title: "Fully Paid Invoices",
-                  type: "invoices",
-                  data: { status: "Paid", count: billingRevenue.invoicesSummary.paidCount },
+                  type: "Invoices",
+                  data: billingRevenue.billedRows.filter((r) => r.status === "Paid"),
                 })
               }
             >
@@ -121,8 +121,8 @@ export function PaymentAnalysisTab({ data, onDrilldown }: Props) {
               onClick={() =>
                 onDrilldown({
                   title: "Partially Paid Invoices",
-                  type: "invoices",
-                  data: { status: "Partial", count: billingRevenue.invoicesSummary.partialCount },
+                  type: "Invoices",
+                  data: billingRevenue.billedRows.filter((r) => r.status === "Partial"),
                 })
               }
             >
@@ -145,8 +145,8 @@ export function PaymentAnalysisTab({ data, onDrilldown }: Props) {
               onClick={() =>
                 onDrilldown({
                   title: "Unpaid Invoices",
-                  type: "invoices",
-                  data: { status: "Unpaid", count: billingRevenue.invoicesSummary.unpaidCount },
+                  type: "Invoices",
+                  data: billingRevenue.billedRows.filter((r) => r.status === "Unpaid"),
                 })
               }
             >
@@ -318,9 +318,9 @@ export function PaymentAnalysisTab({ data, onDrilldown }: Props) {
                       <button
                         onClick={() =>
                           onDrilldown({
-                            title: `Aging Bucket: ${bucket.bucket}`,
-                            type: "aging-bucket",
-                            data: bucket,
+                            title: `Outstanding ${bucket.bucket}`,
+                            type: "Dues",
+                            data: billingRevenue.billedRows.filter((r) => r.balance > 0 && r.bucket === bucket.bucket).reverse(),
                           })
                         }
                         className="text-[11px] text-primary hover:underline font-semibold"

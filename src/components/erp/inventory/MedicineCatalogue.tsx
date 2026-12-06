@@ -4,6 +4,7 @@
  */
 
 import { useState, useMemo } from "react";
+import { useFocusItem } from "./useFocusItem";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus,
@@ -53,6 +54,7 @@ export function MedicineCatalogue() {
     setStock,
   } = useInventory();
 
+  useFocusItem(!loadingItems);
   const [query, setQuery] = useState("");
   const [dosageFilter, setDosageFilter] = useState("all");
   const [scheduleFilter, setScheduleFilter] = useState("all");
@@ -347,6 +349,7 @@ export function MedicineCatalogue() {
                     return (
                       <motion.tr
                         key={med.itemCode}
+                        data-item-code={med.itemCode}
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.25 }}
@@ -557,6 +560,7 @@ export function MedicineCatalogue() {
                 return (
                   <motion.div
                     key={med.itemCode}
+                    data-item-code={med.itemCode}
                     initial={{ opacity: 0, scale: 0.98 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.96 }}

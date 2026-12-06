@@ -35,7 +35,7 @@ export const getClinicConfigFn = createServerFn({ method: "GET" })
 const updateClinicConfigSchema = z.object({
   clinicName: z.string().trim().min(1, "Hospital name is required").optional(),
   tagline: z.string().optional(),
-  logoUrl: z.string().optional(),
+  logoUrl: z.string().max(400_000, "Logo image is too large").refine((v) => v === "" || /^data:image\/(jpeg|png|webp);base64,/.test(v), "Not a valid image").optional(),
   primaryColor: z.string().optional(),
   address: z.string().optional(),
   city: z.string().optional(),

@@ -62,6 +62,27 @@ export interface MenuItem {
 const ALL: RoleId[] = ["doctor", "admin", "reception", "accounts", "platform"];
 const CLINICAL: RoleId[] = ["doctor", "admin", "reception"];
 
+/** Views of the Business → Analytics Dashboard: the page's tab bar and the rail flyout both read this. */
+export const ANALYTICS_VIEWS = [
+  { id: "overview", label: "Overview" },
+  { id: "pets", label: "Pets" },
+  { id: "clients", label: "Clients" },
+  { id: "appointments", label: "Appointments" },
+  { id: "billing", label: "Billing & Revenue" },
+  { id: "payments", label: "Payment Analysis" },
+  { id: "laboratory", label: "Laboratory" },
+  { id: "inventory", label: "Inventory & Stock" },
+  { id: "suppliers", label: "Supplier Stock" },
+] as const;
+
+/** Views of Business → Medical Reports & Records (ids are the hub's report tabs). */
+export const RECORDS_VIEWS = [
+  { id: "all-reports", label: "All Reports Master Archive" },
+  { id: "patient-dossier", label: "Patient-Specific Medical Dossier" },
+  { id: "upload-documents", label: "Document Ingestion & Uploads" },
+  { id: "quotations", label: "Medical Quotations & Estimates" },
+] as const;
+
 export const MENU: MenuItem[] = [
   // ───────────── LEFT: "Treat and manage the patient" ─────────────
   { id: "dashboard", side: "left", label: "Dashboard", short: "Home", icon: "LayoutGrid", to: { kind: "path", path: "/clinic" }, roles: ALL, match: [], matchPaths: ["/clinic"] },
@@ -89,7 +110,15 @@ export const MENU: MenuItem[] = [
     ] },
 
   // ───────────── RIGHT: "Run and manage the hospital" ─────────────
-  { id: "business", side: "right", label: "Business Dashboard", short: "Business", icon: "BarChart3", to: { kind: "module", moduleId: "business" }, roles: ["admin"], requires: ["reports"], match: ["business"], subtitle: "Revenue, outstanding and stock at a glance." },
+  { id: "business", side: "right", label: "Business Dashboard", short: "Business", icon: "BarChart3", to: { kind: "module", moduleId: "business" }, roles: ["admin"], requires: ["reports"], match: ["business"], subtitle: "Revenue, outstanding and stock at a glance.",
+    tree: [
+      { id: "analytics", label: "Analytics Dashboard", icon: "BarChart3", tab: "analytics", children: ANALYTICS_VIEWS.map((v) => ({ id: v.id, label: v.label })) },
+      { id: "records", label: "Medical Reports & Records", icon: "FileText", tab: "records", children: RECORDS_VIEWS.map((v) => ({ id: v.id, label: v.label })) },
+    ],
+    tabs: [
+      { id: "analytics", label: "Analytics Dashboard", requires: ["reports"] },
+      { id: "records", label: "Medical Reports & Records", requires: ["reports"] },
+    ] },
   { id: "quick", side: "right", label: "Quick Action", short: "Quick", icon: "Zap", to: { kind: "action", action: "quick-actions" }, roles: ["doctor", "admin", "reception", "accounts"], match: [] },
   { id: "billing", side: "right", label: "Billing & Invoicing", short: "Billing", icon: "Receipt", to: { kind: "module", moduleId: "billing" }, roles: ["doctor", "admin", "reception", "accounts"], requires: ["billing"], match: ["billing"] },
   { id: "inventory", side: "right", label: "Inventory, Purchases & Suppliers", short: "Stock", icon: "Package", to: { kind: "module", moduleId: "inventory" }, roles: ["doctor", "admin", "reception", "accounts"], requires: ["inventory"], match: ["inventory"], subtitle: "Items, batches, purchase bills and suppliers.",

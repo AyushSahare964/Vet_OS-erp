@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { listPurchaseBillsFn, type PurchaseBillRow } from "@/lib/mongodb/serverFns/purchaseBills";
 import { addDaysToISO, formatDisplayDate, todayISO } from "@/lib/utils/dateUtils";
 import { cn } from "@/lib/utils";
+import { downloadSupplierExcel } from "./supplierStockExcel";
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 const inr2 = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -208,6 +209,14 @@ export function SupplierStockTab() {
     URL.revokeObjectURL(url);
   };
 
+  const exportXlsx = () =>
+    downloadSupplierExcel(
+      shown,
+      A.lines,
+      { ...A, billCount: A.purchases.length, suppliers: A.supplierRows },
+      `${PERIODS.find(([v]) => v === period)?.[1] ?? ""} · ${supplier === "all" ? "All suppliers" : (suppliers.find(([id]) => id === supplier)?.[1] ?? "")}`,
+    ).catch((e) => toast.error(e?.message || "Could not create the Excel file"));
+
   if (!bills) return <p className="py-10 text-center text-sm text-muted-foreground">Loading supplier purchases…</p>;
 
   const sel = "rounded-md border border-border bg-background px-2 py-1.5 text-xs font-semibold";
@@ -232,8 +241,11 @@ export function SupplierStockTab() {
             className="w-72 rounded-md border border-border bg-background py-1.5 pl-7 pr-2 text-xs"
           />
         </div>
-        <button type="button" onClick={exportCsv} disabled={!A.lines.length} className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-bold disabled:opacity-50">
-          <Download className="size-3.5" aria-hidden="true" /> Export items CSV
+        <button type="button" onClick={exportXlsx} disabled={!shown.length} className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground disabled:opacity-50">
+          <Download className="size-3.5" aria-hidden="true" /> Download Excel
+        </button>
+        <button type="button" onClick={exportCsv} disabled={!A.lines.length} className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-bold disabled:opacity-50">
+          <Download className="size-3.5" aria-hidden="true" /> Items CSV
         </button>
       </div>
 

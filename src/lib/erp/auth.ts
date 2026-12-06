@@ -201,6 +201,17 @@ export class AuthService {
     }
   }
 
+  /** Re-read the user from the server, bypassing (and replacing) the session cache. */
+  public static async refreshCurrentUser(): Promise<UserProfile | null> {
+    try {
+      const user = await getMeFn();
+      if (user) _sessionCache = user;
+      return user;
+    } catch {
+      return _sessionCache;
+    }
+  }
+
   /**
    * Synchronous getter.
    */

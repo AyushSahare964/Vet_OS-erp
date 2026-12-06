@@ -2,6 +2,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { type DrilldownTarget } from "./analyticsTypes";
+import { InventoryValuationModal } from "./InventoryValuationModal";
+import { BilledInvoicesModal } from "./BilledInvoicesModal";
 import {
   User,
   Phone,
@@ -249,6 +251,12 @@ function ClientProfilePanel({ c }: { c: any }) {
 // ── Main Modal ──────────────────────────────────────────────────────────────
 export function DrilldownDetailModal({ target, onClose }: Props) {
   if (!target) return null;
+  if (target.type === "Inventory" && Array.isArray(target.data)) return <InventoryValuationModal rows={target.data} onClose={onClose} />;
+
+  if (target.type === "Billed" && Array.isArray(target.data)) return <BilledInvoicesModal rows={target.data} onClose={onClose} />;
+  if (target.type === "Invoices" && Array.isArray(target.data)) return <BilledInvoicesModal rows={target.data} onClose={onClose} title={target.title} />;
+  if (target.type === "Dues" && Array.isArray(target.data))
+    return <BilledInvoicesModal rows={target.data} onClose={onClose} title={target.title} description="Unpaid and part-paid invoices in this age group, oldest first" />;
 
   const isClientProfile = target.type === "Client Profile";
 

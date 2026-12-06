@@ -14,7 +14,7 @@ export function readAsDataUrl(file: File): Promise<string> {
 }
 
 /** Downscales an image to a JPEG data URL — keeps photos small enough to store in the patient record. */
-export function resizeImage(src: string, maxDim: number, quality = 0.85): Promise<string> {
+export function resizeImage(src: string, maxDim: number, quality = 0.85, type: "image/jpeg" | "image/png" = "image/jpeg"): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -24,10 +24,12 @@ export function resizeImage(src: string, maxDim: number, quality = 0.85): Promis
       c.height = Math.max(1, Math.round(img.height * scale));
       const ctx = c.getContext("2d");
       if (!ctx) return reject(new Error("Image processing is not supported in this browser"));
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(0, 0, c.width, c.height);
+      if (type === "image/jpeg") {
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, c.width, c.height);
+      }
       ctx.drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL("image/jpeg", quality));
+      resolve(c.toDataURL(type, quality));
     };
     img.onerror = () => reject(new Error("Could not read this image"));
     img.src = src;

@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/select";
 import { KpiCard } from "@/components/erp/KpiCard";
 import { useInventory, type Batch } from "./useInventoryStore";
-import { stockDisplayLabel } from "@/lib/inventory/packagingUtils";
+import { stockDisplayLabel, batchUnitPrice } from "@/lib/inventory/packagingUtils";
 
 function money(v: number) {
   return `₹${v.toLocaleString("en-IN")}`;
@@ -60,7 +60,7 @@ function ExpiryChip({ date, status }: { date: string; status: "safe" | "expiring
 }
 
 // ─── Batch Row (expandable) ───────────────────────────────────────────────────
-function BatchRows({ batches }: { batches: Batch[] }) {
+function BatchRows({ batches, med }: { batches: Batch[]; med: { defaultPurchasePrice?: number; packagingHierarchy?: any } }) {
   const { getExpiryStatus, ledger } = useInventory();
   return (
     <AnimatePresence>
@@ -92,7 +92,7 @@ function BatchRows({ batches }: { batches: Batch[] }) {
               {b.qty}
             </td>
             <td className="px-4 py-2 text-xs text-right text-muted-foreground tabular-nums">
-              {money(b.purchasePrice)}
+              {money(batchUnitPrice(b.purchasePrice, med.defaultPurchasePrice || 0, med.packagingHierarchy))}
             </td>
             <td className="px-4 py-2 text-xs text-muted-foreground">
               {lastMove ? lastMove.createdAt.slice(0, 10) : "—"}
@@ -167,7 +167,7 @@ export function StockView() {
       activeMeds.reduce((sum, m) => {
         const qty = getTotalQty(m.id);
         const bs = getBatches(m.id);
-        const batchVal = bs.reduce((x, b) => x + Math.max(0, b.qty) * b.purchasePrice, 0);
+        const batchVal = bs.reduce((x, b) => x + Math.max(0, b.qty) * batchUnitPrice(b.purchasePrice, m.defaultPurchasePrice || 0, m.packagingHierarchy), 0);
         if (batchVal > 0) return sum + batchVal;
         const per = m.packagingHierarchy?.baseUnitsPerPurchase || 1;
         return sum + Math.max(0, qty) * ((m.defaultPurchasePrice || 0) / per);
@@ -329,7 +329,7 @@ export function StockView() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right text-muted-foreground tabular-nums text-xs">
-                        {batches.length > 0 && batches[0] ? money(batches[0].purchasePrice) : "—"}
+                        {batches.length > 0 && batches[0] ? money(batchUnitPrice(batches[0].purchasePrice, med.defaultPurchasePrice || 0, med.packagingHierarchy)) : "—"}
                       </td>
                       <td className="px-4 py-3 text-xs text-muted-foreground">
                         {lastMove ? lastMove.createdAt.slice(0, 10) : "—"}
@@ -339,7 +339,7 @@ export function StockView() {
                         <p className="mt-1 text-[11px] text-muted-foreground">Reorder at {med.reorderLevel ?? 0} {med.packagingHierarchy?.baseUnit || med.unit}</p>
                       </td>
                     </tr>
-                    {isExpanded && <BatchRows batches={batches} />}
+                    {isExpanded && <BatchRows batches={batches} med={med} />}
                   </React.Fragment>
                 );
               })}

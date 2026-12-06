@@ -9,8 +9,7 @@ export type AnalyticsTabId =
   | "payments"
   | "laboratory"
   | "inventory"
-  | "suppliers"
-  | "clinical";
+  | "suppliers";
 
 export interface DrilldownTarget {
   title: string;

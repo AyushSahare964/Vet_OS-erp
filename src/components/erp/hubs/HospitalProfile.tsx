@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Pencil } from "lucide-react";
+import { Pencil, Camera } from "lucide-react";
+import { readAsDataUrl, resizeImage } from "@/lib/utils/imageUpload";
+import { ProfilePhotoEditor } from "@/components/erp/ProfilePhotoDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -86,6 +88,16 @@ const PLACEHOLDERS: Partial<Record<Field, string>> = {
 const clean = (k: Field, v: string) =>
   k === "pin" ? v.replace(/\D/g, "").slice(0, 6) : k === "phone" ? v.replace(/[^\d+\s-]/g, "") : k === "gstin" ? v.toUpperCase() : v;
 
+function MyProfilePhoto() {
+  return (
+    <div className="w-full space-y-2 border-t border-border pt-4">
+      <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">My profile photo</p>
+      <ProfilePhotoEditor size={80} />
+      <p className="max-w-sm text-xs text-muted-foreground">Shown on your own dashboard welcome card. Each person sets their own.</p>
+    </div>
+  );
+}
+
 /** Clinic profile (name, address, registration, branding) from the clinic's own configuration; admin can edit contact details. */
 export function HospitalProfile() {
   const c = useClinicBranding();
@@ -94,11 +106,14 @@ export function HospitalProfile() {
   const blank = Object.fromEntries(FIELDS.map(([k]) => [k, ""])) as Record<Field, string>;
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
+  const formRef = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState<Record<Field, string>>(blank);
 
   const startEdit = () => {
     setForm({ ...blank, ...Object.fromEntries(FIELDS.map(([k]) => [k, cfg[k] ?? ""])), clinicName: cfg.clinicName ?? c.fullName });
     setEditing(true);
+    setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
   const save = async () => {
@@ -133,6 +148,33 @@ export function HospitalProfile() {
     }
   };
 
+  const saveLogo = async (url: string) => {
+    setLogoBusy(true);
+    try {
+      const res = await updateClinicConfigFn({ data: { logoUrl: url } });
+      if (!res.success) return void toast.error(res.message);
+      await refreshClinicBranding(); // header, sidebar, invoices and prescriptions read the refreshed branding
+      toast.success(url ? "Logo saved. It now shows on the header, bills and prescriptions." : "Logo removed.");
+    } catch (e: any) {
+      toast.error(e.message || "Could not save the logo.");
+    } finally {
+      setLogoBusy(false);
+    }
+  };
+  const pickLogo = async (file?: File) => {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return void toast.error("Choose a PNG, JPG or WebP image.");
+    try {
+      const src = await readAsDataUrl(file);
+      // PNG keeps a transparent background; fall back to JPEG if it is still too big to store
+      let out = await resizeImage(src, 480, 0.9, "image/png");
+      if (out.length > 300_000) out = await resizeImage(src, 480, 0.85);
+      await saveLogo(out);
+    } catch (e: any) {
+      toast.error(e.message || "Could not read this image.");
+    }
+  };
+
   const saveSignature = async (url: string) => {
     try {
       const res = await updateClinicConfigFn({ data: { signatureUrl: url } });
@@ -157,9 +199,26 @@ export function HospitalProfile() {
   ];
   return (
     <div className="erp-card flex flex-wrap items-start gap-6 p-6">
-      {c.logoPath && (
-        <img src={c.logoPath} alt="" className="h-20 w-auto object-contain" onError={(e) => ((e.target as HTMLElement).style.display = "none")} />
-      )}
+      <div className="flex w-44 shrink-0 flex-col items-center gap-2">
+        <div className="flex h-24 w-full items-center justify-center rounded-lg border border-dashed border-border bg-white p-2">
+          {c.logoPath ? (
+            <img src={c.logoPath} alt="Hospital logo" className="max-h-full max-w-full object-contain" onError={(e) => ((e.target as HTMLElement).style.display = "none")} />
+          ) : (
+            <span className="text-xs text-muted-foreground">No logo</span>
+          )}
+        </div>
+        {roleId === "admin" && (
+          <div className="flex items-center gap-1.5">
+            <label className={`inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[11px] font-bold hover:bg-muted ${logoBusy ? "pointer-events-none opacity-60" : ""}`}>
+              <Camera className="size-3" aria-hidden="true" /> {clinicBranding?.logoUrl ? "Change logo" : "Upload logo"}
+              <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={logoBusy} onChange={(e) => { void pickLogo(e.target.files?.[0]); e.target.value = ""; }} />
+            </label>
+            {clinicBranding?.logoUrl && (
+              <Button variant="ghost" size="sm" disabled={logoBusy} onClick={() => void saveLogo("")} className="h-7 px-2 text-[11px] text-destructive">Remove</Button>
+            )}
+          </div>
+        )}
+      </div>
       <dl className="grid min-w-[280px] flex-1 gap-x-8 gap-y-2 sm:grid-cols-2">
         {rows.map(([k, v]) => (
           <div key={k}>
@@ -193,9 +252,11 @@ export function HospitalProfile() {
           </p>
         </div>
       </div>
+      <MyProfilePhoto />
       <DoctorSignatures isAdmin={roleId === "admin"} myId={currentUser?.id} />
       {editing && (
-        <div className="grid w-full gap-3 border-t border-border pt-4 sm:grid-cols-2">
+        <div ref={formRef} className="order-first grid w-full scroll-mt-24 gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 sm:grid-cols-2">
+          <p className="text-sm font-bold text-foreground sm:col-span-2">Edit hospital details</p>
           {FIELDS.map(([k, label]) => (
             <div key={k} className={k === "address" || k === "tagline" ? "space-y-1 sm:col-span-2" : "space-y-1"}>
               <Label className="text-xs font-bold">{label}{!OPTIONAL.has(k) && " *"}</Label>

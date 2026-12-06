@@ -445,3 +445,14 @@ export function computePrescriptionQty(
   );
   return { baseQty, displayQty };
 }
+
+/**
+ * Cost of ONE base unit (one tablet) for a stock batch. Batches should store a per-base-unit price, but batches made
+ * from an item's price (opening stock, imports) copied the per-purchase-unit price (₹250 a strip) into that field, so
+ * a tablet was valued at ₹250. A batch price equal to the item's own pack price is therefore a pack price: divide it.
+ * ponytail: matches by equality, so a real per-unit price that happens to equal the pack price is divided too (rare).
+ */
+export function batchUnitPrice(batchPrice: number, itemPackPrice: number, hierarchy: PackagingHierarchy | undefined): number {
+  const per = normalizeHierarchy(hierarchy)?.baseUnitsPerPurchase || 1;
+  return per > 1 && itemPackPrice > 0 && Math.abs(batchPrice - itemPackPrice) < 0.005 ? batchPrice / per : batchPrice;
+}

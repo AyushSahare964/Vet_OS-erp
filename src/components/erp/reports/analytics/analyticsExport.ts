@@ -64,11 +64,6 @@ export function exportAnalyticsCsv(activeTab: AnalyticsTabId, data: AnalyticsRes
         (i) => `"${i.itemCode}","${i.name}","${i.category}","${i.currentStock}","${i.minStockLevel}","₹${i.unitCost}"`
       );
       break;
-
-    case "clinical":
-      header = "Category,Report Count";
-      rows = data.clinicalAnalytics.reportsByCategory.map((c) => `"${c.category}","${c.count}"`);
-      break;
   }
 
   const csvContent = `${header}\n${rows.join("\n")}`;

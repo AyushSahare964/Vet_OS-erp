@@ -6,6 +6,8 @@ import { Owner } from "@/lib/mongodb/models/Owner";
 import { Pet } from "@/lib/mongodb/models/Pet";
 import { ClinicalVisit } from "@/lib/mongodb/models/ClinicalVisit";
 import { InventoryItem } from "@/lib/mongodb/models/InventoryItem";
+import { StockBatch } from "@/lib/mongodb/models/StockBatch";
+import { normalizeHierarchy, batchUnitPrice } from "@/lib/inventory/packagingUtils";
 import { ErpRow } from "@/lib/mongodb/models/ErpRow";
 
 function toPlain<T>(v: any): T {
@@ -96,6 +98,8 @@ export interface AnalyticsResponse {
     }[];
   };
   billingRevenue: {
+    /** One row per invoice behind "Total Billed" (newest first). */
+    billedRows: { invoiceNo: string; date: string; owner: string; pet: string; billed: number; paid: number; balance: number; status: "Paid" | "Partial" | "Unpaid"; bucket: string }[];
     serviceLineRevenue: { service: string; amount: number }[];
     revenueTrend: { date: string; billed: number; collected: number }[];
     invoicesSummary: {
@@ -124,6 +128,8 @@ export interface AnalyticsResponse {
   };
   inventorySales: {
     categorySplit: { category: string; value: number; count: number }[];
+    /** One row per catalogue item: value = currentStock × unitCost (basis of "Inventory Value"). */
+    valuationRows: { itemCode: string; name: string; category: string; unit: string; currentStock: number; unitCost: number; value: number }[];
     lowStockAlerts: {
       itemCode: string;
       name: string;
@@ -236,8 +242,12 @@ function erpRowDateFilter(moduleId: string, dateFields: string[], dateRange: str
 
 const PET_FIELDS = "petId ownerId name species gender breed ageYears status createdAt";
 const OWNER_FIELDS = "ownerId name phone outstandingBalance";
-const VISIT_FIELDS = "petId ownerId date totalAmount amountPaid balanceDue status items payments";
-const ITEM_FIELDS = "itemCode name category productType currentStock minStockLevel unitCost";
+/** Outstanding-aging bucket for an invoice that is `days` old. */
+const bucketOf = (days: number) =>
+  days <= 7 ? "0–7 Days" : days <= 30 ? "8–30 Days" : days <= 60 ? "31–60 Days" : days <= 90 ? "61–90 Days" : "90+ Days";
+
+const VISIT_FIELDS = "invoiceNo ownerName petName petId ownerId date totalAmount amountPaid balanceDue status items payments";
+const ITEM_FIELDS = "itemCode name category productType currentStock minStockLevel unit valuationRate lastPurchaseRate defaultPurchasePrice packagingHierarchy";
 
 export const getCentralAnalyticsFn = createServerFn({ method: "POST" })
   .validator((raw: unknown) => analyticsQuerySchema.parse(raw))
@@ -412,6 +422,25 @@ export const getCentralAnalyticsFn = createServerFn({ method: "POST" })
       }
     });
 
+    const billedRows = periodVisits
+      .map((v: any) => {
+        const billed = Number(v.totalAmount) || 0;
+        const paid = Number(v.amountPaid) || 0;
+        const balance = Number(v.balanceDue) || 0;
+        return {
+          invoiceNo: String(v.invoiceNo || ""),
+          date: String(v.date || "").slice(0, 10),
+          owner: String(v.ownerName || ""),
+          pet: String(v.petName || ""),
+          billed,
+          paid,
+          balance,
+          status: (balance <= 0 && billed > 0 ? "Paid" : paid > 0 ? "Partial" : "Unpaid") as "Paid" | "Partial" | "Unpaid",
+          bucket: bucketOf(Math.max(0, Math.floor((Date.now() - new Date(v.date || 0).getTime()) / 86400000))),
+        };
+      })
+      .sort((x, y) => y.date.localeCompare(x.date) || y.invoiceNo.localeCompare(x.invoiceNo));
+
     const serviceLineRevenue = Array.from(serviceMap.entries()).map(([service, amount]) => ({
       service,
       amount,
@@ -488,22 +517,8 @@ export const getCentralAnalyticsFn = createServerFn({ method: "POST" })
         const invDate = new Date(v.date || "2026-08-22").getTime();
         const diffDays = Math.max(0, Math.floor((todayMs - invDate) / (24 * 3600 * 1000)));
         const amt = Number(v.balanceDue) || 0;
-        if (diffDays <= 7) {
-          const b = agingMap["0–7 Days"];
-          if (b) { b.amount += amt; b.count += 1; }
-        } else if (diffDays <= 30) {
-          const b = agingMap["8–30 Days"];
-          if (b) { b.amount += amt; b.count += 1; }
-        } else if (diffDays <= 60) {
-          const b = agingMap["31–60 Days"];
-          if (b) { b.amount += amt; b.count += 1; }
-        } else if (diffDays <= 90) {
-          const b = agingMap["61–90 Days"];
-          if (b) { b.amount += amt; b.count += 1; }
-        } else {
-          const b = agingMap["90+ Days"];
-          if (b) { b.amount += amt; b.count += 1; }
-        }
+        const b = agingMap[bucketOf(diffDays)];
+        if (b) { b.amount += amt; b.count += 1; }
       });
 
     const agingBuckets = Object.entries(agingMap).map(([bucket, val]) => ({
@@ -667,13 +682,40 @@ export const getCentralAnalyticsFn = createServerFn({ method: "POST" })
 
     const invCatMap = new Map<string, { value: number; count: number }>();
     const lowStockAlerts: any[] = [];
+    const valuationRows: AnalyticsResponse["inventorySales"]["valuationRows"] = [];
+
+    // Same rules as the Stock screen: stock = active batches (else the item's own count); value = batch qty × batch
+    // price (stored per base unit), else stock × item price ÷ base units per purchase unit (item price is per box/pack).
+    const batchByItem = new Map<string, { qty: number; value: number }>();
+    const itemByCode = new Map<string, any>(items.map((i: any) => [i.itemCode, i]));
+    for (const b of (await StockBatch.find({ status: "Active" }).select("itemCode qty purchasePricePerUnit").lean()) as any[]) {
+      const q = Math.max(0, Number(b.qty) || 0);
+      const e = batchByItem.get(b.itemCode) || { qty: 0, value: 0 };
+      const it = itemByCode.get(b.itemCode);
+      e.qty += q;
+      e.value += q * batchUnitPrice(Number(b.purchasePricePerUnit) || 0, Number(it?.defaultPurchasePrice) || 0, it?.packagingHierarchy);
+      batchByItem.set(b.itemCode, e);
+    }
 
     items.forEach((item: any) => {
-      const stock = Number(item.currentStock) || 0;
+      const batch = batchByItem.get(item.itemCode);
+      const stock = batch ? batch.qty : Math.max(0, Number(item.currentStock) || 0);
       const minStock = Number(item.minStockLevel) || 5;
-      const cost = Number(item.unitCost) || 120;
-      const itemVal = stock * cost;
+      const perPack = normalizeHierarchy(item.packagingHierarchy)?.baseUnitsPerPurchase || 1;
+      const packPrice = Number(item.defaultPurchasePrice) || Number(item.lastPurchaseRate) || Number(item.valuationRate) || 0;
+      // no cost on record = valued at 0, never a made-up rate
+      const itemVal = batch && batch.value > 0 ? batch.value : stock * (packPrice / perPack);
+      const cost = stock > 0 ? itemVal / stock : packPrice / perPack;
       inventoryTotalValue += itemVal;
+      valuationRows.push({
+        itemCode: item.itemCode,
+        name: item.name,
+        category: item.category || item.productType || "Consumables",
+        unit: item.unit || "",
+        currentStock: stock,
+        unitCost: Math.round(cost * 100) / 100,
+        value: itemVal,
+      });
 
       const cat = item.category || item.productType || "Consumables";
       const ex = invCatMap.get(cat) || { value: 0, count: 0 };
@@ -908,6 +950,7 @@ export const getCentralAnalyticsFn = createServerFn({ method: "POST" })
         doctorPerformance,
       },
       billingRevenue: {
+        billedRows,
         serviceLineRevenue,
         revenueTrend,
         invoicesSummary: {
@@ -932,6 +975,7 @@ export const getCentralAnalyticsFn = createServerFn({ method: "POST" })
       },
       inventorySales: {
         categorySplit,
+        valuationRows: valuationRows.filter((r) => r.currentStock > 0).sort((a, b) => b.value - a.value),
         lowStockAlerts,
         expiryRiskBuckets,
         topSellingProducts,
