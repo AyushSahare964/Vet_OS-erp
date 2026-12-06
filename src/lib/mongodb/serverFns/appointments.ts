@@ -4,6 +4,8 @@ import { connectDB, tenantScoped } from "@/lib/mongodb/client";
 import { ErpRow } from "@/lib/mongodb/models/ErpRow";
 import { ClinicalVisit } from "@/lib/mongodb/models/ClinicalVisit";
 import { Owner } from "@/lib/mongodb/models/Owner";
+import { todayIST } from "@/lib/utils/dateUtils";
+import { effectiveAppointmentStatus } from "@/lib/erp/appointmentStatus";
 
 function toPlain<T>(v: any): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -84,9 +86,11 @@ export const listAppointmentsFn = createServerFn({ method: "GET" })
       console.warn("[listAppointmentsFn] Auto-sync with visits warning:", syncErr);
     }
 
+    const today = todayIST();
     return toPlain(
       docs.map((d: any) => ({
         ...d.data,
+        status: effectiveAppointmentStatus((d.data as any)?.status, (d.data as any)?.appointment_date || (d.data as any)?.date, today),
         appointment_date: (d.data as any)?.appointment_date || (d.data as any)?.date || null,
         appointment_category: (d.data as any)?.appointment_category || null,
         slot: (d.data as any)?.slot || (d.data as any)?.time || null,

@@ -173,6 +173,8 @@ export interface IPrescriptionData {
   sectionSavedAt?: Record<string, string> | undefined;
   consultationFee?: number | undefined;
   consultationFeePreset?: string | undefined;
+  /** Doctor's overall bill discount (%), applied to every billable line when proceeding to billing. */
+  overallDiscountPercent?: number | undefined;
   followupRequired?: boolean | undefined;
   laboratoryRequired?: boolean | undefined;
   followUpEntries?: Record<string, any> | undefined;
