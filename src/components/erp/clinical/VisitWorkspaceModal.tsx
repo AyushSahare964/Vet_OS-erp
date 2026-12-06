@@ -107,14 +107,20 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
     currentUser?.role === "reception" ||
     Boolean(visit?.openedFromReception);
 
+  // A date the doctor picked must survive the parent handing us a (possibly stale) visit again.
+  const pickedDate = useRef<{ visitId: string; date: string } | null>(null);
+
   useEffect(() => {
     setActiveVisit(visit);
-    if (visit?.date) {
+    const picked = pickedDate.current?.visitId === visit?.visitId ? pickedDate.current : null;
+    if (picked) {
+      setVisitDate(picked.date);
+    } else if (visit?.date) {
       setVisitDate(visit.date);
     }
     if (visit?.prescriptionData) {
       setPrescriptionData(visit.prescriptionData);
-      if (visit.prescriptionData.dateOfVisit) {
+      if (visit.prescriptionData.dateOfVisit && !picked) {
         setVisitDate(visit.prescriptionData.dateOfVisit);
       }
     }
@@ -1495,7 +1501,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
         nextVisitDate: nextVisitDate || effectiveRx?.followUp?.nextTreatmentDate || undefined,
         nextVaccineDate: effectiveRx?.followUp?.nextVaccineDate || undefined,
         nextDewormingDate: nextDewormingDate || effectiveRx?.followUp?.nextDewormingDate || undefined,
-        prescriptionData: effectiveRx,
+        prescriptionData: { ...effectiveRx, dateOfVisit: effectiveDate },
         vitals: {
           weight: effectiveRx?.weight ? Number(effectiveRx.weight) : (activeVisit?.vitals?.weight ? Number(activeVisit.vitals.weight) : (visit?.vitals?.weight ? Number(visit.vitals.weight) : undefined)),
           weightUnit: (effectiveRx?.weightUnit as "kg" | "lb") || activeVisit?.vitals?.weightUnit || visit?.vitals?.weightUnit || "kg",
@@ -1724,6 +1730,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
               visit={activeVisit || visit}
               visitDate={visitDate}
               onVisitDateChange={(d) => {
+                pickedDate.current = { visitId: (activeVisit?.visitId || visit?.visitId) as string, date: d };
                 setVisitDate(d);
                 setActiveVisit((prev: any) => (prev ? { ...prev, date: d } : prev));
               }}

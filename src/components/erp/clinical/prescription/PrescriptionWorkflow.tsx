@@ -384,6 +384,9 @@ export function PrescriptionWorkflow({
     if (rx.consultationFee !== undefined && rx.consultationFee !== null) {
       setConsultationFee(Number(rx.consultationFee));
     }
+    if (rx.overallDiscountPercent !== undefined) {
+      setOverallDiscount(Number(rx.overallDiscountPercent) || 0);
+    }
     if (rx.sectionSavedAt) {
       setSectionSavedAt(rx.sectionSavedAt);
     }
@@ -993,6 +996,9 @@ export function PrescriptionWorkflow({
     }
   };
 
+  // Doctor's overall discount (%) on the whole bill
+  const [overallDiscount, setOverallDiscount] = useState<number>(Number(initialRx.overallDiscountPercent) || 0);
+
   // Build full billable lines from all current prescription sections
   const buildCurrentBillableLines = (): any[] => {
     const linesList: any[] = [];
@@ -1156,6 +1162,12 @@ export function PrescriptionWorkflow({
       }
     }
 
+    // Overall discount stacks on each line's own discount: 1 - (1 - line%)(1 - overall%)
+    if (overallDiscount > 0) {
+      for (const l of linesList) {
+        l.discountPercent = Math.round((1 - (1 - (Number(l.discountPercent) || 0) / 100) * (1 - overallDiscount / 100)) * 10000) / 100;
+      }
+    }
     return linesList;
   };
 
@@ -1202,6 +1214,7 @@ export function PrescriptionWorkflow({
       injectables: injectables as any,
       consultationFee: consultationFee ?? undefined,
       consultationFeePreset: consultationFeePreset || undefined,
+      overallDiscountPercent: overallDiscount || undefined,
       followupRequired: followUp.required ?? undefined,
       followUpEntries: followUp.entries,
       followUp: {
@@ -2448,6 +2461,8 @@ export function PrescriptionWorkflow({
             onViewHistory={onViewHistory}
             isSettled={isSettled}
             settledDate={visit?.date}
+            overallDiscountPercent={overallDiscount}
+            onOverallDiscountChange={setOverallDiscount}
           />
         </div>
       </div>

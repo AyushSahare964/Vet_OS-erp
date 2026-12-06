@@ -62,6 +62,9 @@ function PatientBillingHubInner({ initialRegisterTab }: { initialRegisterTab?: R
   const [editingPoDraft, setEditingPoDraft] = useState<ClinicPurchaseOrderRecord | null>(null);
   const [editingBillDraft, setEditingBillDraft] = useState<PurchaseBillDraft | null>(null);
 
+  // The bill being paid can be older than the latest 100 held in `invoices`
+  const [payInvoice, setPayInvoice] = useState<any | null>(null);
+
   // Full Patient Bill Details Modal
   const [selectedInvoice, setSelectedInvoice] = useState<any | null>(null);
 
@@ -166,7 +169,8 @@ function PatientBillingHubInner({ initialRegisterTab }: { initialRegisterTab?: R
           }}
           onReceivePurchaseOrder={(po) => setReceivePO(po)}
           onAddExpense={() => setShowExpenseModal(true)}
-          onPaymentIn={(invoiceNo) => {
+          onPaymentIn={(invoiceNo, invoice) => {
+            setPayInvoice(invoice ?? null);
             setPayInvoiceNo(invoiceNo);
             setShowPaymentInModal(true);
           }}
@@ -283,7 +287,11 @@ function PatientBillingHubInner({ initialRegisterTab }: { initialRegisterTab?: R
             setShowPaymentInModal(false);
             setPayInvoiceNo(undefined);
           }}
-          invoices={invoices}
+          invoices={
+            payInvoice && !invoices.some((i) => i.invoiceNo === payInvoice.invoiceNo)
+              ? [payInvoice, ...invoices]
+              : invoices
+          }
           initialInvoiceNo={payInvoiceNo}
           onSuccess={loadInvoices}
         />

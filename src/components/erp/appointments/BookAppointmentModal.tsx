@@ -45,6 +45,7 @@ import { OwnerPetRegistrationModal } from "@/components/erp/crm/OwnerPetRegistra
 import { Patient360Profile } from "@/components/erp/crm/Patient360Profile";
 import { cn } from "@/lib/utils";
 import { formatDisplayDate, todayIST } from "@/lib/utils/dateUtils";
+import { initialAppointmentStatus } from "@/lib/erp/appointmentStatus";
 
 /* ── Constants ────────────────────────────────────────────────────────── */
 
@@ -659,7 +660,7 @@ export function BookAppointmentModal({
         doctor: doctor || doctorsList[0]?.name || "",
         type: visitType,
         priority,
-        status: appointmentToEdit?.status || "Waiting",
+        status: appointmentToEdit?.status || initialAppointmentStatus(date, todayIST()),
         complaint: complaint.trim(),
         vitals: {
           weightKg: weightKg ? Number(weightKg) : undefined,
@@ -729,7 +730,7 @@ export function BookAppointmentModal({
         pet: selectedPet?.name || petName.trim() || searchPetQuery.trim(),
         owner: ownerName.trim(),
         doctor: doctor || "",
-        status: appointmentToEdit?.status || "Waiting",
+        status: appointmentToEdit?.status || initialAppointmentStatus(date, todayIST()),
         date,
         appointment_date: date,
         time: timeSlot,

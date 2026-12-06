@@ -13,7 +13,7 @@ import { resolveTemp } from "@/lib/clinical/temperature";
 import { FoodPurchase } from "@/lib/mongodb/models/FoodPurchase";
 import { BillingReminderModel } from "@/lib/mongodb/models/BillingReminder";
 import { nextSeq } from "./counters";
-import { calculateQuickDate } from "@/lib/utils/dateUtils";
+import { calculateQuickDate, todayIST } from "@/lib/utils/dateUtils";
 import { calcLineItem, calcBillSummary, roundMoney } from "@/lib/utils/moneyUtils";
 
 function toPlain<T>(v: any): T {
@@ -254,7 +254,7 @@ export const admitPatientFn = createServerFn({ method: "POST" })
       visitId,
       invoiceNo: invSeq,
       prescriptionNo: rxSeq,
-      date: new Date().toISOString().slice(0, 10),
+      date: todayIST(),
       status: "Admitted",
       items: [],
       subtotal: 0,
@@ -361,6 +361,11 @@ export const savePrescriptionFn = createServerFn({ method: "POST" })
     if (data.nextVaccineDate !== undefined) visit.nextVaccineDate = data.nextVaccineDate;
     if (data.nextDewormingDate !== undefined) visit.nextDewormingDate = data.nextDewormingDate;
     if (data.prescriptionData !== undefined) visit.prescriptionData = data.prescriptionData;
+    // The prescription's own date must never disagree with the visit/bill date
+    if (visit.prescriptionData && visit.date) {
+      visit.prescriptionData = { ...visit.prescriptionData, dateOfVisit: visit.date };
+      visit.markModified("prescriptionData");
+    }
 
     if (data.billableItems && data.billableItems.length > 0 && (visit.status === "Admitted" || visit.status === "In Consultation")) {
       visit.items = data.billableItems as any;
@@ -753,7 +758,7 @@ export const savePrescriptionSectionFn = createServerFn({ method: "POST" })
         visitId: data.visitId,
         invoiceNo: invSeq,
         prescriptionNo: rxSeq,
-        date: new Date().toISOString().slice(0, 10),
+        date: todayIST(),
         branch: "Main Clinic",
         billType: "GST",
         petId: data.petId || "PET-0001",
@@ -1517,6 +1522,10 @@ export const finalizeVisitAndBillFn = createServerFn({ method: "POST" })
       };
     }
     if (data.date) visit.date = data.date;
+    if (visit.prescriptionData && visit.date) {
+      visit.prescriptionData = { ...visit.prescriptionData, dateOfVisit: visit.date };
+      visit.markModified("prescriptionData");
+    }
     visit.diagnosis = data.diagnosis || undefined;
     visit.clinicalNotes = data.clinicalNotes || undefined;
     visit.nextVisitDate = data.nextVisitDate || undefined;

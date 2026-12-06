@@ -41,6 +41,8 @@ export interface LiveSummaryPanelProps {
   onViewHistory?: (() => void) | undefined;
   isSettled?: boolean | undefined;
   settledDate?: string | undefined;
+  overallDiscountPercent?: number | undefined;
+  onOverallDiscountChange?: ((pct: number) => void) | undefined;
   className?: string | undefined;
 }
 
@@ -64,6 +66,8 @@ export function LivePrescriptionSummaryPanel({
   onViewHistory,
   isSettled = false,
   settledDate,
+  overallDiscountPercent = 0,
+  onOverallDiscountChange,
   className,
 }: LiveSummaryPanelProps) {
   // Helper to sum a section
@@ -117,6 +121,10 @@ export function LivePrescriptionSummaryPanel({
     consumableTotal +
     laboratoryTotal;
 
+  const overallPct = Math.min(100, Math.max(0, Number(overallDiscountPercent) || 0));
+  const overallDiscountAmt = roundMoney((grandTotal * overallPct) / 100);
+  const payableTotal = grandTotal - overallDiscountAmt;
+
   return (
     <div
       className={cn(
@@ -138,7 +146,7 @@ export function LivePrescriptionSummaryPanel({
             </h4>
           </div>
           <span className="font-extrabold text-primary text-base font-mono">
-            ₹{grandTotal.toFixed(2)}
+            ₹{payableTotal.toFixed(2)}
           </span>
         </div>
       </div>
@@ -414,9 +422,32 @@ export function LivePrescriptionSummaryPanel({
 
       {/* Action Buttons */}
       <div className="shrink-0 border-t border-border px-4 pt-3 pb-4 space-y-2">
+        {onOverallDiscountChange && (
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <label htmlFor="overall-discount" className="font-semibold text-muted-foreground">
+              Overall discount
+            </label>
+            <div className="flex items-center gap-1.5">
+              {overallPct > 0 && <span className="font-mono text-emerald-600">−₹{overallDiscountAmt.toFixed(2)}</span>}
+              <input
+                id="overall-discount"
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                disabled={isSettled}
+                value={overallDiscountPercent || ""}
+                placeholder="0"
+                onChange={(e) => onOverallDiscountChange(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
+                className="h-7 w-16 rounded-md border border-input bg-background px-2 text-right font-mono text-xs disabled:opacity-50"
+              />
+              <span className="font-semibold text-muted-foreground">%</span>
+            </div>
+          </div>
+        )}
         <div className="flex items-center justify-between font-extrabold text-sm text-foreground">
           <span>Estimated Total</span>
-          <span className="font-mono text-primary text-base">₹{grandTotal.toFixed(2)}</span>
+          <span className="font-mono text-primary text-base">₹{payableTotal.toFixed(2)}</span>
         </div>
 
         {!isSettled && (
