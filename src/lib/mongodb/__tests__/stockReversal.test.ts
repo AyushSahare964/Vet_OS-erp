@@ -33,6 +33,16 @@ describe("bill delete -> stock", () => {
     expect(await batchQty()).toBe(10);
   });
 
+  it("still returns stock to the item total when it was sold with no batch", async () => {
+    const nb = `${code}-NB`;
+    await InventoryItem.collection.insertOne({ itemCode: nb, name: "ZZ No Batch", currentStock: 995 });
+    const n = await restoreInvoiceStock({ invoiceNo: "ZZ-INV2", inventoryDeducted: true, items: [{ itemCode: nb, name: "ZZ No Batch", quantity: 2 }] }, "test");
+    expect(n).toBe(1);
+    expect((await InventoryItem.collection.findOne({ itemCode: nb }))?.currentStock).toBe(997);
+    await InventoryItem.collection.deleteMany({ itemCode: nb });
+    await ErpRow.collection.deleteMany({ "data.medicineId": nb });
+  });
+
   it("removes the stock a purchase bill brought in when the bill is deleted", async () => {
     await StockBatch.collection.insertOne({ itemCode: code, itemName: "ZZ Test", batchCode: "BZZ2", batchNo: "X2", qty: 4, status: "Active", expiryDate: "2030-01-31", remarks: `Received from purchase bill ${ref}` });
     await InventoryItem.collection.updateOne({ itemCode: code }, { $inc: { currentStock: 4 } });

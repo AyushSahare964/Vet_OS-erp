@@ -10,6 +10,7 @@ import { ExpenseModel } from "@/lib/mongodb/models/Expense";
 import { SupplierPaymentModel } from "@/lib/mongodb/models/SupplierPayment";
 import { invoiceSearchClauses } from "@/lib/utils/invoiceSearch";
 import { tallyDayCash, type CashEntry } from "@/lib/utils/moneyUtils";
+import { applyItemEdits } from "@/lib/utils/invoiceEdit";
 
 function toPlain<T>(v: any): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -206,6 +207,54 @@ export const deleteInvoiceFn = createServerFn({ method: "POST" })
     // The sold stock goes back into inventory (batch, item total and a "return_in" ledger row)
     const stockRestored = visit ? await restoreInvoiceStock(visit as any, "Invoice deleted") : 0;
     return toPlain<any>({ success: true, stockRestored });
+  }));
+
+/**
+ * Edit a saved invoice: remove lines or lower quantities. Removed stock goes back to inventory (batch, item total and a
+ * "return_in" ledger row), the bill is re-priced, and any money paid above the new total is recorded as a refund.
+ * Imported (PDF) bills carry no stock and have GST inside their prices, so they are not editable here.
+ */
+export const editInvoiceItemsFn = createServerFn({ method: "POST" })
+  .validator((data: unknown) =>
+    z.object({
+      invoiceNo: z.string(),
+      items: z.array(z.object({ index: z.number().int().min(0), quantity: z.number().min(0) })),
+    }).parse(data))
+  .handler(tenantScoped(async ({ data }: { data: { invoiceNo: string; items: { index: number; quantity: number }[] } }) => {
+    await connectDB();
+    const visit: any = await ClinicalVisit.findOne({ invoiceNo: data.invoiceNo });
+    if (!visit) throw new Error(`Invoice ${data.invoiceNo} not found`);
+    if (String(visit.visitId).startsWith("IMP-")) throw new Error("Imported bills can't be edited here.");
+
+    const plain = visit.toObject();
+    const { items, returned, totals } = applyItemEdits(plain, new Map(data.items.map((i) => [i.index, i.quantity])));
+
+    const oldPaid = Number(visit.amountPaid) || 0;
+    const paid = Math.min(oldPaid, totals.totalAmount);
+    const refund = Math.round((oldPaid - paid) * 100) / 100;
+    const balance = Math.round((totals.totalAmount - paid) * 100) / 100;
+
+    visit.items = items as any;
+    Object.assign(visit, totals);
+    visit.amountPaid = paid;
+    visit.balanceDue = balance;
+    visit.pendingAmount = balance;
+    visit.paymentStatus = balance <= 0 ? "Full" : paid > 0 ? "Partial" : "Unpaid";
+    visit.status = balance <= 0 ? "Paid" : "Billed";
+    if (refund > 0) {
+      const id = `PAY-${Date.now()}`;
+      const last = (plain.payments ?? []).filter((p: any) => p.mode !== "Account Due").pop();
+      visit.payments = [...(visit.payments ?? []), {
+        id, paymentId: id, mode: last?.mode ?? "Cash", amount: -refund,
+        timestamp: new Date().toISOString(), recordedBy: "Invoice edit", notes: "Refund: invoice edited, items removed",
+      }] as any;
+    }
+    visit.markModified("items");
+    visit.markModified("payments");
+    await visit.save();
+
+    const stockRestored = await restoreInvoiceStock({ ...plain, items: returned }, "Invoice edited", `Invoice ${data.invoiceNo} edited: item removed, stock returned`);
+    return toPlain<any>({ success: true, stockRestored, refund, totalAmount: totals.totalAmount, invoice: visit.toObject() });
   }));
 
 // ─── Outstanding Bills Query ──────────────────────────────────────────────────
