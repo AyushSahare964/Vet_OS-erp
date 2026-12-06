@@ -550,7 +550,7 @@ export function PrescriptionPrintView({ visit, open, onClose }: Props) {
                 <span>{CLINIC_CONFIG.fullName} · Electronically Generated &amp; Signed Clinical Prescription</span>
               </div>
               <div>
-                <span>Generated: {new Date().toLocaleDateString("en-GB")} at {new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })} IST</span>
+                <span>Generated: {formatDisplayDate(visit?.date) || visit?.date || new Date().toLocaleDateString("en-GB")}</span>
               </div>
             </div>
           </div>
