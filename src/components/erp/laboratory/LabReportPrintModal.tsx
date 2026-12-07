@@ -5,6 +5,8 @@ import { cn } from "@/lib/utils";
 import { useClinicBranding } from "@/lib/erp/useClinicBranding";
 import { formatDisplayDate } from "@/lib/utils/dateUtils";
 import { printOrSaveDocumentAsPdf } from "@/lib/utils/pdfExport";
+import { Fragment } from "react";
+import { sectionHeading } from "@/lib/erp/labTestCatalog";
 
 interface Props {
   open: boolean;
@@ -188,8 +190,13 @@ export function LabReportPrintModal({ open, onClose, order, onEditResults }: Pro
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {parameters.map((p: any, idx: number) => (
+                    <Fragment key={idx}>
+                    {sectionHeading(parameters, idx) && (
+                      <tr>
+                        <td colSpan={5} className="bg-slate-100 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-700">{sectionHeading(parameters, idx)}</td>
+                      </tr>
+                    )}
                     <tr
-                      key={`${p.name}-${idx}`}
                       className={cn(
                         p.flag === "Critical"
                           ? "bg-red-50/70 font-semibold"
@@ -221,6 +228,7 @@ export function LabReportPrintModal({ open, onClose, order, onEditResults }: Pro
                         </span>
                       </td>
                     </tr>
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

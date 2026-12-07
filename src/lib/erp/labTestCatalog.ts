@@ -14,6 +14,8 @@ export interface LabTestParameter {
   name: string;
   unit: string;
   refRange: string;
+  /** Heading the parameter is listed under; worked out from the name when empty. */
+  section?: string | undefined;
 }
 
 export interface LabTestProfile {
@@ -321,4 +323,28 @@ export async function deleteTestFromCatalog(index: number) {
 
 export async function clearTestCatalog() {
   return resetRowsFn({ data: { moduleId: LAB_TEST_CATALOG_MODULE } });
+}
+
+// A parameter's own `section` wins; otherwise it is derived from the name, so older tests and orders get headings too.
+const PARAM_SECTIONS: Array<[string, RegExp]> = [
+  ["Lipid Profile", /cholesterol|^hdl|^ldl|triglyceride/i],
+  ["Thyroid (TFT)", /^(t3|t4|tsh)\b/i],
+  ["Electrolytes", /calcium \(total\)|[il]onized calcium|phosphorus|magnesium|sodium|potassium|chloride/i],
+  ["KFT (Kidney Function)", /serum creatinine|^creatinine|^urea\b|blood urea|^bun\b|uric acid|^calcium$/i],
+  ["LFT (Liver Function)", /bilirubin (total|direct|indirect)|(total|direct|indirect) (serum )?bilirubin|\balp\b|alkaline phos|sgpt|sgot|^(alt|ast)\b|total protein|albumin|globulin/i],
+  ["CBC (Complete Blood Count)", /^(wbc|lym|mon|gra|hgb|mch|mchc|rbc|mcv|hct|rdw|plt|mpv)$|ha?emoglobin|rbc count|leu[ck]ocyte|platelet|neutrophil|lymphocyte|monocyte|eosinophil|\bpcv\b/i],
+];
+
+export const SECTION_NAMES = PARAM_SECTIONS.map(([title]) => title);
+
+type SectionedParam = { name: string; section?: string | undefined; group?: string | undefined };
+
+export const sectionOf = (p: SectionedParam) =>
+  p.section?.trim() || PARAM_SECTIONS.find(([, re]) => re.test(p.name.trim()))?.[0] || "Other Parameters";
+
+/** Heading to show above row `i`, or null when it belongs to the same section as the row before. */
+export function sectionHeading(params: SectionedParam[], i: number): string | null {
+  const title = (p: SectionedParam) => [p.group, sectionOf(p)].filter(Boolean).join(" · ");
+  const current = title(params[i]!);
+  return i === 0 || title(params[i - 1]!) !== current ? current : null;
 }

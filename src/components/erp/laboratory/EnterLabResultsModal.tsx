@@ -19,6 +19,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { updateLabResultsFn } from "@/lib/mongodb/serverFns/laboratory";
+import { Fragment } from "react";
+import { sectionHeading } from "@/lib/erp/labTestCatalog";
 
 export interface ParameterResult {
   name: string;
@@ -29,6 +31,7 @@ export interface ParameterResult {
   isCustom?: boolean | undefined;
   /** Test the parameter belongs to (shown when an order has several tests) */
   group?: string | undefined;
+  section?: string | undefined;
 }
 
 // Clean reference templates — all observed values start empty (no default dummy entries)
@@ -206,6 +209,7 @@ export function EnterLabResultsModal({ open, onClose, order, onResultsSaved }: P
               name: p.name,
               unit: p.unit || "",
               refRange: p.refRange || "",
+              section: p.section,
               value: "",
               flag: undefined,
               ...(withParams.length > 1 ? { group: t.name } : {}),
@@ -460,7 +464,13 @@ export function EnterLabResultsModal({ open, onClose, order, onResultsSaved }: P
                 </thead>
                 <tbody className="divide-y divide-border">
                   {params.map((p, idx) => (
-                    <tr key={`${p.name}-${idx}`} className="hover:bg-muted/20">
+                    <Fragment key={idx}>
+                    {sectionHeading(params, idx) && (
+                      <tr>
+                        <td colSpan={6} className="bg-primary/10 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wide text-primary">{sectionHeading(params, idx)}</td>
+                      </tr>
+                    )}
+                    <tr className="hover:bg-muted/20">
                       <td className="px-4 py-2 font-semibold text-foreground">
                         {isEditingStructure || p.isCustom ? (
                           <Input
@@ -472,7 +482,6 @@ export function EnterLabResultsModal({ open, onClose, order, onResultsSaved }: P
                         ) : (
                           <span>{p.name}</span>
                         )}
-                        {p.group && <span className="block text-[10px] font-normal text-muted-foreground">{p.group}</span>}
                       </td>
                       <td className="px-4 py-2">
                         <Input
@@ -554,6 +563,7 @@ export function EnterLabResultsModal({ open, onClose, order, onResultsSaved }: P
                         )}
                       </td>
                     </tr>
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

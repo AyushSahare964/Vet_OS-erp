@@ -578,6 +578,7 @@ async function syncBloodTestsWithLabAndBilling({
           name: p.name || "",
           unit: p.unit || "",
           refRange,
+          section: p.section,
           min: p.min,
           max: p.max,
           value: p.value || "",
