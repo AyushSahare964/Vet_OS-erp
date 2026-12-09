@@ -14,6 +14,8 @@ import { FoodPurchase } from "@/lib/mongodb/models/FoodPurchase";
 import { BillingReminderModel } from "@/lib/mongodb/models/BillingReminder";
 import { nextSeq } from "./counters";
 import { calculateQuickDate, todayIST } from "@/lib/utils/dateUtils";
+import { removedQuantities } from "@/lib/utils/invoiceEdit";
+import { restoreInvoiceStock } from "@/lib/mongodb/stockReceipt";
 import { calcLineItem, calcBillSummary, roundMoney } from "@/lib/utils/moneyUtils";
 
 function toPlain<T>(v: any): T {
@@ -576,6 +578,7 @@ async function syncBloodTestsWithLabAndBilling({
           name: p.name || "",
           unit: p.unit || "",
           refRange,
+          section: p.section,
           min: p.min,
           max: p.max,
           value: p.value || "",
@@ -1318,6 +1321,10 @@ export const finalizeVisitAndBillFn = createServerFn({ method: "POST" })
     }
 
 
+    // Re-saving a bill that already took its stock: remember what it had, to return whatever is no longer billed
+    const stockAlreadyTaken = Boolean(visit.inventoryDeducted);
+    const itemsBefore: any[] = stockAlreadyTaken ? JSON.parse(JSON.stringify(visit.items ?? [])) : [];
+
     // Bill edit protection (§3.3)
     if (visit.amountPaid && data.totalAmount < visit.amountPaid) {
       throw new Error(
@@ -1589,6 +1596,14 @@ export const finalizeVisitAndBillFn = createServerFn({ method: "POST" })
     visit.markModified("items");
     if (visit.vitals) visit.markModified("vitals");
     await visit.save();
+
+    // Medicines removed from (or reduced on) an already-billed visit go back to inventory
+    if (stockAlreadyTaken) {
+      const removed = removedQuantities(itemsBefore, data.items as any[]);
+      if (removed.length) {
+        await restoreInvoiceStock({ invoiceNo: visit.invoiceNo, visitId: visit.visitId, inventoryDeducted: true, items: removed }, data.doctorName || "Bill edited", `Bill ${visit.invoiceNo} edited: item removed, stock returned`);
+      }
+    }
 
     // Billing is complete: only now do the doctor's lab orders reach the Laboratory queue and the follow-ups
     // get booked on the Appointments board (a draft prescription never triggers either).

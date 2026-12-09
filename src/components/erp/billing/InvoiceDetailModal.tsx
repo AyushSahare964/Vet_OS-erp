@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { recordInvoicePaymentFn, deleteInvoiceFn } from "@/lib/mongodb/serverFns/billing";
+import { recordInvoicePaymentFn, deleteInvoiceFn, editInvoiceItemsFn } from "@/lib/mongodb/serverFns/billing";
 import { InvoicePrintView } from "@/components/erp/clinical/InvoicePrintView";
 import { formatDisplayDate, formatDisplayTime } from "@/lib/utils/dateUtils";
 import { cn } from "@/lib/utils";
@@ -47,8 +47,48 @@ export function InvoiceDetailModal({ open, onClose, invoice, onUpdated, onDelete
   const [paymentNotes, setPaymentNotes] = useState("");
   const [recordedBy, setRecordedBy] = useState("Cashier");
   const [recording, setRecording] = useState(false);
+  // Edit mode: line index -> new quantity (0 = removed)
+  const [qtyEdits, setQtyEdits] = useState<Record<number, number> | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   if (!invoice) return null;
+
+  const isImported = String(invoice.visitId || "").startsWith("IMP-");
+  const startEdit = () => {
+    if (isImported) {
+      toast.error("Imported bills can't be edited here.");
+      return;
+    }
+    setQtyEdits(Object.fromEntries((invoice.items || []).map((it: any, i: number) => [i, Number(it.quantity) || 0])));
+  };
+  const changed = qtyEdits
+    ? (invoice.items || []).some((it: any, i: number) => (qtyEdits[i] ?? 0) !== Number(it.quantity))
+    : false;
+  const handleSaveEdit = async () => {
+    if (!qtyEdits) return;
+    const removedLines = Object.values(qtyEdits).filter((q) => q <= 0).length;
+    if (!confirm(`Save changes to ${invoice.invoiceNo}? ${removedLines ? `${removedLines} line(s) will be removed. ` : ""}Removed items go back to stock, and any amount paid above the new total is recorded as a refund.`)) return;
+    setSavingEdit(true);
+    try {
+      const res: any = await editInvoiceItemsFn({
+        data: { invoiceNo: invoice.invoiceNo, items: Object.entries(qtyEdits).filter(([, q]) => q > 0).map(([i, q]) => ({ index: Number(i), quantity: q })) },
+      });
+      toast.success(
+        `Invoice updated: new total ₹${res.totalAmount}.` +
+          (res.stockRestored ? ` Stock returned for ${res.stockRestored} item(s).` : "") +
+          (res.refund ? ` Refund due to client: ₹${res.refund}.` : ""),
+      );
+      setQtyEdits(null);
+      window.dispatchEvent(new Event("invoices:changed"));
+      window.dispatchEvent(new Event("visits:changed"));
+      onUpdated?.();
+      onClose();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update invoice");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const handleRecordPayment = async () => {
     const amt = Number(paymentAmount);
@@ -100,11 +140,11 @@ export function InvoiceDetailModal({ open, onClose, invoice, onUpdated, onDelete
 
   // Group line items by category
   const categorizedItems: Record<string, any[]> = {};
-  for (const item of invoice.items || []) {
+  (invoice.items || []).forEach((item: any, index: number) => {
     const cat = item.lineType || "Services";
     if (!categorizedItems[cat]) categorizedItems[cat] = [];
-    categorizedItems[cat]!.push(item);
-  }
+    categorizedItems[cat]!.push({ ...item, _index: index });
+  });
 
   const paymentsList = invoice.payments || (invoice.amountPaid > 0 ? [{
     mode: invoice.paymentMode || "UPI",
@@ -260,6 +300,7 @@ export function InvoiceDetailModal({ open, onClose, invoice, onUpdated, onDelete
                               <th className="px-4 py-2.5 text-right">PRICE</th>
                               <th className="px-4 py-2.5 text-right">DISC</th>
                               <th className="px-4 py-2.5 text-right">TOTAL</th>
+                              {qtyEdits && <th className="px-2 py-2.5" />}
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-border">
@@ -270,12 +311,36 @@ export function InvoiceDetailModal({ open, onClose, invoice, onUpdated, onDelete
                               return (
                                 <tr key={idx} className="hover:bg-muted/30 transition-colors">
                                   <td className="px-4 py-2.5 font-medium text-foreground capitalize">{it.name}</td>
-                                  <td className="px-4 py-2.5 text-center font-mono">{it.quantity}</td>
+                                  <td className="px-4 py-2.5 text-center font-mono">
+                                    {qtyEdits ? (
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={it.quantity}
+                                        step="any"
+                                        value={qtyEdits[it._index] ?? 0}
+                                        onChange={(e) => setQtyEdits({ ...qtyEdits, [it._index]: Math.min(Number(it.quantity), Math.max(0, Number(e.target.value) || 0)) })}
+                                        className={cn("h-7 w-16 rounded-md border border-input bg-background px-2 text-center font-mono text-xs", (qtyEdits[it._index] ?? 0) === 0 && "opacity-50 line-through")}
+                                      />
+                                    ) : it.quantity}
+                                  </td>
                                   <td className="px-4 py-2.5 text-right font-mono">₹{Number(it.unitPrice).toFixed(2)}</td>
                                   <td className="px-4 py-2.5 text-right font-mono">{discStr}</td>
                                   <td className="px-4 py-2.5 text-right font-mono font-bold">
                                     ₹{Number(it.lineTotal || it.quantity * it.unitPrice).toFixed(2)}
                                   </td>
+                                  {qtyEdits && (
+                                    <td className="px-2 py-2.5 text-right">
+                                      <button
+                                        type="button"
+                                        title="Remove this item"
+                                        onClick={() => setQtyEdits({ ...qtyEdits, [it._index]: 0 })}
+                                        className="text-muted-foreground hover:text-destructive"
+                                      >
+                                        <Trash2 className="size-3.5" />
+                                      </button>
+                                    </td>
+                                  )}
                                 </tr>
                               );
                             })}
@@ -448,17 +513,30 @@ export function InvoiceDetailModal({ open, onClose, invoice, onUpdated, onDelete
                 <Download className="size-3.5" /> <Printer className="size-3.5" /> Download PDF / Print
               </Button>
 
-              {/* Blue Edit button */}
-              <Button
-                size="sm"
-                onClick={() => {
-                  onEdit?.(invoice);
-                  onClose();
-                }}
-                className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs h-9 px-4 gap-1.5 shadow-xs"
-              >
-                <Edit2 className="size-3.5" /> Edit
-              </Button>
+              {/* Blue Edit button: edit mode removes items / lowers quantities, returns stock and re-prices */}
+              {qtyEdits ? (
+                <>
+                  <Button
+                    size="sm"
+                    disabled={!changed || savingEdit}
+                    onClick={handleSaveEdit}
+                    className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs h-9 px-4 gap-1.5 shadow-xs"
+                  >
+                    {savingEdit ? "Saving..." : "Save changes"}
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={savingEdit} onClick={() => setQtyEdits(null)} className="font-bold text-xs h-9 px-4">
+                    Cancel edit
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  onClick={() => (onEdit ? (onEdit(invoice), onClose()) : startEdit())}
+                  className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs h-9 px-4 gap-1.5 shadow-xs"
+                >
+                  <Edit2 className="size-3.5" /> Edit
+                </Button>
+              )}
 
               {/* Dark Grey Close button */}
               <Button

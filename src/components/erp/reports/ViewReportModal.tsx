@@ -8,6 +8,8 @@ import { useClinicBranding } from "@/lib/erp/useClinicBranding";
 import { listApprovedDoctorsFn } from "@/lib/mongodb/serverFns/auth";
 import { printOrSaveDocumentAsPdf } from "@/lib/utils/pdfExport";
 import { formatDisplayDate } from "@/lib/utils/dateUtils";
+import { Fragment } from "react";
+import { sectionHeading } from "@/lib/erp/labTestCatalog";
 
 interface Props {
   open: boolean;
@@ -214,7 +216,13 @@ export function ViewReportModal({ open, onClose, report }: Props) {
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {parameters.map((p: any, i: number) => (
-                    <tr key={i} className="hover:bg-slate-50">
+                    <Fragment key={i}>
+                    {sectionHeading(parameters, i) && (
+                      <tr>
+                        <td colSpan={5} className="bg-slate-100 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-700">{sectionHeading(parameters, i)}</td>
+                      </tr>
+                    )}
+                    <tr className="hover:bg-slate-50">
                       <td className="px-3.5 py-2 font-medium text-slate-800">{p.name}</td>
                       <td className="px-3.5 py-2 text-right font-mono font-bold text-slate-900">{p.value}</td>
                       <td className="px-3.5 py-2 font-mono text-slate-500">{p.unit}</td>
@@ -236,6 +244,7 @@ export function ViewReportModal({ open, onClose, report }: Props) {
                         </span>
                       </td>
                     </tr>
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

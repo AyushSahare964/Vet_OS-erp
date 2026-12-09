@@ -2928,7 +2928,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                           <span className="font-semibold text-slate-700" style={{ fontWeight: 600, color: "#334155" }}>{CLINIC_CONFIG.fullName} · VetechIQ Clinical Console</span>
                         </div>
                         <div>
-                          <span>Generated: <strong style={{ color: "#0f172a" }}>{new Date().toLocaleDateString("en-GB")} at {new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })} IST</strong></span>
+                          <span>Generated: <strong style={{ color: "#0f172a" }}>{formatDisplayDate(finalizedVisit.date) || finalizedVisit.date || new Date().toLocaleDateString("en-GB")}</strong></span>
                         </div>
                       </div>
                     </div>
@@ -3274,7 +3274,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
                           <span>{CLINIC_CONFIG.fullName} · Electronically Generated Tax Invoice</span>
                         </div>
                         <div>
-                          <span>Generated: {new Date().toLocaleDateString("en-GB")} at {new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })} IST</span>
+                          <span>Generated: {formatDisplayDate(finalizedVisit.date) || finalizedVisit.date || new Date().toLocaleDateString("en-GB")}</span>
                         </div>
                       </div>
                     </div>

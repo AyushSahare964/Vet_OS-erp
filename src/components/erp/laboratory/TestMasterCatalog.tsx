@@ -35,15 +35,17 @@ import {
 import { TestLibraryDialog } from "./TestLibraryDialog";
 import { LAB_TEST_LIBRARY, type LibraryPanel } from "@/lib/erp/labTestLibrary";
 import { cn } from "@/lib/utils";
+import { sectionHeading, sectionOf, SECTION_NAMES } from "@/lib/erp/labTestCatalog";
 
 interface ParamDraft {
   name: string;
   unit: string;
   min: string;
   max: string;
+  section?: string | undefined;
 }
 
-const emptyParam = (): ParamDraft => ({ name: "", unit: "", min: "", max: "" });
+const emptyParam = (section = ""): ParamDraft => ({ name: "", unit: "", min: "", max: "", section });
 
 /** "min - max" when both are given, otherwise "< max" / "> min" */
 const toRefRange = (p: ParamDraft) =>
@@ -185,6 +187,7 @@ export function TestMasterCatalog() {
           unit: p.unit || "",
           min,
           max,
+          section: p.section || "",
         };
       })
     );
@@ -294,6 +297,7 @@ export function TestMasterCatalog() {
           name: p.name.trim(),
           unit: p.unit.trim(),
           refRange: toRefRange(p),
+          ...(p.section?.trim() ? { section: p.section.trim() } : {}),
         })),
       };
 
@@ -589,7 +593,7 @@ export function TestMasterCatalog() {
                 size="sm"
                 variant="outline"
                 className="h-7 text-xs font-semibold gap-1 bg-background"
-                onClick={() => setNewParams((p) => [...p, emptyParam()])}
+                onClick={() => setNewParams((p) => [...p, emptyParam(p.at(-1)?.section)])}
               >
                 <Plus className="size-3" /> Add Parameter
               </Button>
@@ -597,24 +601,45 @@ export function TestMasterCatalog() {
 
             {newParams.length > 0 && (
               <div className="bg-background rounded-xl border border-border p-2.5 space-y-2">
-                <div className="grid grid-cols-[1fr_90px_90px_90px_32px] gap-2 px-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                <div className="grid grid-cols-[1fr_150px_90px_90px_90px_32px] gap-2 px-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                   <span>Parameter Name</span>
+                  <span>Heading</span>
                   <span>Unit</span>
                   <span>Min Ref</span>
                   <span>Max Ref</span>
                   <span></span>
                 </div>
 
+                <datalist id="lab-section-names">
+                  {SECTION_NAMES.map((s) => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
+
                 {newParams.map((p, i) => {
                   const set = (k: keyof ParamDraft, v: string) =>
                     setNewParams((prev) => prev.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
 
+                  const heading = sectionHeading(newParams, i);
+
                   return (
-                    <div key={i} className="grid grid-cols-[1fr_90px_90px_90px_32px] gap-2 items-center">
+                    <Fragment key={i}>
+                    {heading && (
+                      <div className="rounded-md bg-primary/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-primary">{heading}</div>
+                    )}
+                    <div className="grid grid-cols-[1fr_150px_90px_90px_90px_32px] gap-2 items-center">
                       <Input
                         value={p.name}
                         onChange={(e) => handleParamNameChange(i, e.target.value)}
                         placeholder="Parameter (e.g. ALT / SGPT)"
+                        className="h-8 text-xs bg-card"
+                      />
+                      <Input
+                        value={p.section ?? ""}
+                        onChange={(e) => set("section", e.target.value)}
+                        list="lab-section-names"
+                        placeholder={sectionOf({ name: p.name })}
+                        aria-label="Heading"
                         className="h-8 text-xs bg-card"
                       />
                       <Input
@@ -648,6 +673,7 @@ export function TestMasterCatalog() {
                         <Trash2 className="size-3.5" />
                       </Button>
                     </div>
+                    </Fragment>
                   );
                 })}
               </div>

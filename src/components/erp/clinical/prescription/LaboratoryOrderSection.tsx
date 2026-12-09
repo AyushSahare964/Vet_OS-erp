@@ -22,7 +22,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { SectionCard, type SaveStatus } from "./SectionCard";
 import { formatDisplayDate, calculateQuickDate } from "@/lib/utils/dateUtils";
 import { cn } from "@/lib/utils";
-import { loadTestCatalog, type LabTestProfile } from "@/lib/erp/labTestCatalog";
+import { loadTestCatalog, sectionHeading, type LabTestProfile } from "@/lib/erp/labTestCatalog";
 import type { FollowUpBloodTestItem } from "./FollowUpSection";
 
 export interface LaboratoryState {
@@ -150,6 +150,7 @@ export function LaboratoryOrderSection({
         name: p.name,
         unit: p.unit,
         refRange: p.refRange,
+        section: p.section,
       })),
       status: "Ordered",
     };
@@ -651,7 +652,13 @@ export function LaboratoryOrderSection({
                     </thead>
                     <tbody className="divide-y divide-border">
                       {viewingTestResults.results.map((r, i) => (
-                        <tr key={i} className="hover:bg-muted/20">
+                        <React.Fragment key={i}>
+                        {sectionHeading(viewingTestResults.results!, i) && (
+                          <tr>
+                            <td colSpan={5} className="bg-primary/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-primary">{sectionHeading(viewingTestResults.results!, i)}</td>
+                          </tr>
+                        )}
+                        <tr className="hover:bg-muted/20">
                           <td className="px-3 py-2 font-semibold text-foreground">{r.name}</td>
                           <td className="px-3 py-2 font-mono font-bold text-foreground">{r.value || "—"}</td>
                           <td className="px-3 py-2 font-mono text-muted-foreground">{r.unit || "—"}</td>
@@ -676,6 +683,7 @@ export function LaboratoryOrderSection({
                             </Badge>
                           </td>
                         </tr>
+                        </React.Fragment>
                       ))}
                     </tbody>
                   </table>
@@ -687,12 +695,17 @@ export function LaboratoryOrderSection({
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     {viewingTestResults.parameters.map((p, i) => (
-                      <div key={i} className="p-2 rounded-lg border border-border bg-muted/20 flex items-center justify-between">
+                      <React.Fragment key={i}>
+                      {sectionHeading(viewingTestResults.parameters!, i) && (
+                        <p className="col-span-2 text-[11px] font-bold uppercase tracking-wide text-primary">{sectionHeading(viewingTestResults.parameters!, i)}</p>
+                      )}
+                      <div className="p-2 rounded-lg border border-border bg-muted/20 flex items-center justify-between">
                         <span className="font-semibold text-foreground">{p.name}</span>
                         <span className="font-mono text-muted-foreground text-[10px]">
                           {p.refRange ? `${p.refRange} ${p.unit}` : p.unit}
                         </span>
                       </div>
+                      </React.Fragment>
                     ))}
                   </div>
                 </div>
