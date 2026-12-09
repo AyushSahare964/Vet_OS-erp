@@ -52,7 +52,7 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlanId, SubscriptionPlan> = 
   plan_professional: {
     planId: "plan_professional",
     name: "Pro",
-    monthlyPriceInr: 1999,
+    monthlyPriceInr: 2499,
     features: { ...ALL_MODULES, maxUsers: 20, maxPets: 5000 },
   },
   plan_enterprise: {
