@@ -328,7 +328,16 @@ export interface PricedItem {
   description?: string | undefined;
   defaultSalePrice?: number | undefined;
   mrp?: number | undefined;
+  productType?: string | undefined;
 }
+
+/** A liquid medicine kept in ml but packed in a bottle etc.: the ml is only the dose, the whole pack is what is sold. */
+export const isWholePackLiquid = (h: PackagingHierarchy | undefined): boolean =>
+  h?.baseUnit === "ml" && h.purchaseUnit !== "ml";
+
+/** Units an item may be billed in. Injections are excluded: those are given and charged by the ml. */
+export const saleUnitsOf = (it: PricedItem, h: PackagingHierarchy): string[] =>
+  it.productType !== "INJECTION" && isWholePackLiquid(h) ? [h.purchaseUnit] : unitsOf(h);
 
 /**
  * The units an inventory item really sells in: its saved packaging chain, else the pack size written in its
@@ -356,8 +365,11 @@ export function hierarchyOf(it: PricedItem): PackagingHierarchy {
 /** Largest first: Box / Strip / Tablet. */
 export const unitsOf = (h: PackagingHierarchy): string[] => [...new Set(getAvailableUnits(h))].reverse();
 
-export const sellingUnitOf = (it: PricedItem, h: PackagingHierarchy): string =>
-  it.salesUom && unitsOf(h).includes(it.salesUom) ? it.salesUom : h.baseUnit;
+export const sellingUnitOf = (it: PricedItem, h: PackagingHierarchy): string => {
+  const units = saleUnitsOf(it, h);
+  if (it.salesUom && units.includes(it.salesUom)) return it.salesUom;
+  return units.includes(h.baseUnit) ? h.baseUnit : units[0]!;
+};
 
 /**
  * The saved sale price (or MRP) is for one PURCHASE unit of the inventory item (e.g. ₹130 per Strip).

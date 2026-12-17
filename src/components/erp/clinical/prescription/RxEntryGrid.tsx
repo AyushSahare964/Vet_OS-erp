@@ -11,7 +11,7 @@ import {
   computePrescriptionQty,
   type InventoryItemLine,
 } from "./InventoryItemSection";
-import { convertToBase, hierarchyOf, unitsOf, sellingUnitOf, priceForUnit } from "@/lib/inventory/packagingUtils";
+import { convertToBase, hierarchyOf, unitsOf, isWholePackLiquid, sellingUnitOf, priceForUnit } from "@/lib/inventory/packagingUtils";
 
 export type RxKey = "IMMEDIATE_MED" | "PRESCRIBED_MED" | "INJECTABLE" | "CONSUMABLE";
 export interface RxTab {
@@ -36,6 +36,8 @@ const ACCENT: Record<RxKey, string> = {
 };
 const rid = () => `rx_${Math.random().toString(36).slice(2, 9)}`;
 
+const isWhole = (l: InventoryItemLine) => l.unit !== "ml" && isWholePackLiquid(l.packagingHierarchy);
+
 /** Applies one edit and keeps qty / direction / price consistent for the section. */
 function patch(section: RxKey, line: InventoryItemLine, field: keyof InventoryItemLine, value: any): InventoryItemLine {
   const u: InventoryItemLine = { ...line, [field]: value };
@@ -52,6 +54,9 @@ function patch(section: RxKey, line: InventoryItemLine, field: keyof InventoryIt
       u.quantityBase = baseQty;
     } else if (field === "quantity") u.quantityBase = toBase(Number(value) || 1);
     u.dosageInstructions = buildPrescriptionDirection(u);
+  } else if (isWhole(u)) {
+    // bottle: the ml dose is only a note, the quantity is the number of bottles
+    if (field === "quantity" || field === "unit") u.quantityBase = toBase(Number(u.quantity) || 1);
   } else if (field === "dose" || field === "unit") {
     // Clinic-given items: the dose is the quantity used
     const d = Number(u.dose) > 0 ? Number(u.dose) : 1;
@@ -77,7 +82,7 @@ function makeLine(section: RxKey, raw: any, type: RxTab["type"], outside: boolea
     category: raw.category || raw.subGroup,
     dose: 1,
     quantity: 1,
-    quantityBase: 1,
+    quantityBase: convertToBase(1, unit, hier),
     unit,
     dispensingUnit: unit,
     packagingHierarchy: hier,
@@ -113,7 +118,7 @@ function Cells({ section, line, onEdit, onEnter, entry }: { section: RxKey; line
   const imm = section === "IMMEDIATE_MED";
   // A linked item offers only its own units; typed-in / blank lines get the standard list
   const units = line.itemCode && line.packagingHierarchy
-    ? unitsOf(line.packagingHierarchy)
+    ? isWhole(line) ? [line.unit] : unitsOf(line.packagingHierarchy)
     : section === "CONSUMABLE" ? CONSUMABLE_UNITS : STANDARD_MED_UNITS;
   const f = entry ? fldBig : fld;
   const key = (e: React.KeyboardEvent) => e.key === "Enter" && onEnter?.();
@@ -135,17 +140,17 @@ function Cells({ section, line, onEdit, onEnter, entry }: { section: RxKey; line
     ["Frequency", sel(line.frequency, STANDARD_FREQUENCIES.map((x) => x.value), "frequency"), "w-44"],
     ["Days", <input type="number" min="1" className={cn(f, "text-center")} value={days(line.duration)} onKeyDown={key} onChange={(e) => onEdit("duration", e.target.value ? `${e.target.value} days` : "")} />, "w-20"],
     ["Timing", sel(line.timing, [...STANDARD_MEAL_TIMINGS, "Immediate", "At clinic"], "timing"), "w-32"],
-    ["Quantity", !rx ? <span className="block text-center text-xs font-semibold">{line.quantity}</span> : num(line.quantity || "", "quantity"), "w-20"],
+    ["Quantity", !rx && !isWhole(line) ? <span className="block text-center text-xs font-semibold">{line.quantity}</span> : num(line.quantity || "", "quantity"), "w-20"],
     ["Sale Price ₹", rx && !line.itemCode ? <span className="block text-center text-[10px] text-muted-foreground">outside</span> : num(line.unitPrice, "unitPrice", "text-right"), "w-28"],
     ["Amount ₹", <span className={cn("block text-right font-mono font-semibold", entry ? "rounded-md border border-input bg-muted/40 px-2 py-1.5 text-xs" : "text-xs")}>{amount.toFixed(2)}</span>, "w-28"],
   ];
   // Clinic-given items (immediate / injection / consumable): just dose-or-qty, unit, route, price
-  const hide = !rx ? ["Frequency", "Days", "Timing", "Quantity", ...(section === "CONSUMABLE" ? ["Route"] : [])] : [];
+  const hide = !rx ? ["Frequency", "Days", "Timing", ...(isWhole(line) ? [] : ["Quantity"]), ...(section === "CONSUMABLE" ? ["Route"] : [])] : [];
   if (entry)
     return (
       <>
         {cells.filter(([label, n]) => n && !hide.includes(label)).map(([label0, n, w]) => {
-          const label = label0 === "Dose" && section !== "IMMEDIATE_MED" && !rx ? "Quantity" : label0;
+          const label = label0 === "Dose" && isWhole(line) ? "Dose (ml)" : label0 === "Dose" && section !== "IMMEDIATE_MED" && !rx ? "Quantity" : label0;
           return (
           <div key={label} className={cn("space-y-1", w)}>
             <div className="text-[11px] font-medium text-foreground">{label}</div>
@@ -171,6 +176,8 @@ export function RxEntryGrid({
 }) {
   const [draft, setDraft] = useState<Partial<Record<RxKey, InventoryItemLine>>>({});
   const [outside, setOutside] = useState(false);
+  // What was typed over a picked item's name: the search box reopens with it
+  const [seed, setSeed] = useState<Partial<Record<RxKey, string>>>({});
   const setD = (k: RxKey, l: InventoryItemLine | undefined) => setDraft((d) => ({ ...d, [k]: l }));
   const add = (k: RxKey) => {
     const l = draft[k];
@@ -205,14 +212,20 @@ export function RxEntryGrid({
                   <div className="text-[11px] font-medium text-foreground">Item Name <span className="text-rose-500">*</span></div>
                   {d ? (
                     <div className="flex items-center gap-1">
-                      <input className={cn(fldBig, "font-semibold")} value={d.name} onChange={(e) => setD(t.key, { ...d, name: e.target.value, medicineName: e.target.value })} />
-                      <button type="button" onClick={() => setD(t.key, undefined)} className="text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>
+                      <input className={cn(fldBig, "font-semibold")} value={d.name} onChange={(e) => {
+                        // outside medicines are free text; clinic items are searched again
+                        if (!d.itemCode) return setD(t.key, { ...d, name: e.target.value, medicineName: e.target.value });
+                        setSeed((s) => ({ ...s, [t.key]: e.target.value }));
+                        setD(t.key, undefined);
+                      }} />
+                      <button type="button" onClick={() => { setSeed((s) => ({ ...s, [t.key]: "" })); setD(t.key, undefined); }} className="text-muted-foreground hover:text-foreground"><X className="size-3.5" /></button>
                     </div>
                   ) : (
                     <CatalogueSearch
                       type={t.type}
                       placeholder="Type or select item name..."
-                      onSelect={(m: any) => setD(t.key, makeLine(t.key, m, t.type, outside && t.key === "PRESCRIBED_MED"))}
+                      onSelect={(m: any) => { setSeed((s) => ({ ...s, [t.key]: "" })); setD(t.key, makeLine(t.key, m, t.type, outside && t.key === "PRESCRIBED_MED")); }}
+                      initialQuery={seed[t.key] ?? ""}
                       catalogItems={catalogItems}
                       autoClearOnSelect={true}
                       allowCustomAdd={t.key === "PRESCRIBED_MED" && outside}

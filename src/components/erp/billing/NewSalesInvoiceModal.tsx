@@ -63,7 +63,7 @@ import { finalizeVisitAndBillFn } from "@/lib/mongodb/serverFns/clinical";
 import { listApprovedDoctorsFn } from "@/lib/mongodb/serverFns/auth";
 import { getBranchStateCodeFn } from "@/lib/mongodb/serverFns/branches";
 import { getItemsFn, type InventoryItemRow } from "@/lib/mongodb/serverFns/inventory";
-import { convertToBase, hierarchyOf, unitsOf, sellingUnitOf, priceForUnit, type PackagingHierarchy } from "@/lib/inventory/packagingUtils";
+import { convertToBase, hierarchyOf, saleUnitsOf, sellingUnitOf, priceForUnit, type PackagingHierarchy } from "@/lib/inventory/packagingUtils";
 import { useErp } from "@/lib/erp/store";
 import { useInventory, type Medicine, type ProductType } from "@/components/erp/inventory/useInventoryStore";
 import { ProductMasterWizardDialog } from "@/components/erp/inventory/ProductMasterWizardDialog";
@@ -98,6 +98,8 @@ interface InvoiceGridLine {
   labTestId?: string | undefined;
   /** Consultation mode: which Rx popup section produced this line (so re-saving that section replaces its lines). */
   rxSection?: string | undefined;
+  /** Line already saved on the visit: its stored fields travel back unchanged. */
+  source?: any;
 }
 
 type RxKey = "IMMEDIATE_MED" | "PRESCRIBED_MED" | "INJECTABLE" | "CONSUMABLE";
@@ -229,11 +231,13 @@ interface Props {
   onProceed?: (bill: any, afterSave: () => Promise<void>) => void;
   /** Keeps the form (and everything typed in it) alive while another screen is shown. */
   hidden?: boolean;
+  /** The visit as saved: its bill, diagnosis and notes are loaded into the form once. */
+  existing?: any;
   /** Consultation mode: earlier visits of this patient, offered when the Previous history field is clicked. */
   pastVisits?: any[];
 }
 
-export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialPet, advisedMode: advisedProp, consultMode = false, headerSlot, onProceed, hidden = false, pastVisits = [] }: Props) {
+export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialPet, advisedMode: advisedProp, consultMode = false, headerSlot, onProceed, hidden = false, existing, pastVisits = [] }: Props) {
   const advisedMode = !!(advisedProp || consultMode);
   const { currentUser, role, roleId } = useErp();
   // Receptionist invoices always carry a "given by reception" note; the prescribing doctor is optional unless advisedMode.
@@ -646,7 +650,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
 
   // Quick select an item from the category / inventory browse
   const hierarchy = selectedItem ? hierarchyOf(selectedItem) : undefined;
-  const uomOptions = hierarchy ? unitsOf(hierarchy) : COMMON_UOMS;
+  const uomOptions = hierarchy ? saleUnitsOf(selectedItem!, hierarchy) : COMMON_UOMS;
 
   const baseQtyOf = (qty: number, unit: string, h: PackagingHierarchy | undefined) =>
     h ? convertToBase(qty, unit, h) : qty;
@@ -991,6 +995,39 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
       ])
     );
   };
+  const loadedExisting = useRef(false);
+  useEffect(() => {
+    if (!existing || loadedExisting.current) return;
+    loadedExisting.current = true;
+    // Same lines the billing screen bills: home-only and unpriced advice lines are not charges
+    const billable = (existing.items || []).filter((l: any) =>
+      l.rxSection !== "PRESCRIBED_MED" &&
+      !(l.rxSection !== "INJECTABLE" && Number(l.unitPrice || 0) <= 0 && Number(l.lineTotal || 0) <= 0 && l.lineType !== "Consultation"));
+    setLines(renumber(billable.map((l: any, i: number): InvoiceGridLine => {
+      const fee = l.lineType === "Consultation";
+      const preset = fee && FEE_PRESETS.find((p) => l.name === (p.code === "HOME_VISIT" ? "Home Visit" : `Consultation - ${p.label}`));
+      const qty = Number(l.quantity) || 1;
+      const price = Number(l.unitPrice) || 0;
+      const fixed = l.discountType === "fixed" && qty * price > 0;
+      const disc = fixed ? (Number(l.discountValue || 0) / (qty * price)) * 100 : Number(l.discountValue ?? l.discountPercent ?? 0);
+      return {
+        // fee lines get their chip id back so the chip shows as selected instead of adding a second fee
+        id: preset ? `fee_${preset.code}` : fee && l.name === "Consultation - Manual" ? MANUAL_FEE_ID : l.id || `saved_${i}`,
+        sNo: 0, tag: "", itemName: l.name, quantity: qty, uom: l.unit || (fee ? "SESSION" : "PCS"),
+        salePrice: price, discountPct: disc, gstRate: fee || l.gstApplicable === false ? 0 : Number(l.gstRate) || 0,
+        amount: Math.max(0, qty * price * (1 - disc / 100)), itemCode: l.itemCode || undefined,
+        quantityBase: l.quantityBase, isFee: fee, source: l,
+      };
+    })));
+    if (existing.date) setDocDate(existing.date);
+    if (existing.billType === "Non-GST") setInvoiceType("NON_GST");
+    if (existing.overallDiscount?.value) {
+      setOverallDiscountType(existing.overallDiscount.type === "fixed" ? "₹" : "%");
+      setOverallDiscountValue(existing.overallDiscount.value);
+    }
+    if (existing.diagnosis && existing.diagnosis !== "Clinical Consultation") setDiagnoses(String(existing.diagnosis).split(", "));
+    if (existing.clinicalNotes) setRemarksPrivate(existing.clinicalNotes);
+  }, [existing]);
   const removeLineById = (id: string) => setLines((prev) => renumber(prev.filter((l) => l.id !== id)));
   const setFeePrice = (code: string, price: number) =>
     setLines((prev) => prev.map((l) => (l.id === `fee_${code}` ? { ...l, salePrice: price, amount: price } : l)));
@@ -1154,9 +1191,12 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
           const gross = (l.quantity || 1) * (l.salePrice || 0);
           const discAmt = (gross * discPct) / 100;
           const taxable = Math.max(0, gross - discAmt);
+          const src = l.source;
           return {
+            ...(src ? { id: src.id, batchNo: src.batchNo, sourceType: src.sourceType, sourceId: src.sourceId, rxSection: src.rxSection, dosageInstructions: src.dosageInstructions } : {}),
             // food and accessories are billed as such, not as pharmacy
             lineType: ((): "Pharmacy" | "Food" | "Accessory" | "Consultation" | "Diagnostic" => {
+              if (src?.lineType) return src.lineType;
               if (l.labTestId) return "Diagnostic";
               if (l.isFee) return "Consultation";
               const t = inventoryItems.find((x) => x.itemCode === l.itemCode)?.productType;
@@ -1904,18 +1944,24 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                 </div>
               </div>
               {consultMode && (
-                <div className="space-y-1">
+                <div className="max-w-2xl space-y-1">
                   <Label className="text-xs font-medium">Previous history</Label>
-                  <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
+                  <div className="flex items-center rounded-lg border border-input bg-background shadow-xs focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
+                  <div className="relative min-w-0 flex-1">
                     <Input
                       value={prevHistory}
                       onChange={(e) => setPrevHistory(e.target.value)}
                       onFocus={() => setHistOpen(true)}
                       onBlur={() => setTimeout(() => setHistOpen(false), 120)}
                       placeholder={pastVisits.length ? "Click to pick from earlier visits, or type…" : "Previous medical history…"}
-                      className="h-8 bg-background text-xs"
+                      title={prevHistory || undefined}
+                      className="h-8 truncate border-0 bg-transparent pr-7 text-xs shadow-none focus-visible:ring-0"
                     />
+                    {prevHistory && (
+                      <button type="button" aria-label="Clear previous history" onClick={() => setPrevHistory("")} className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                        <X className="size-3.5" />
+                      </button>
+                    )}
                     {histOpen && pastVisits.length > 0 && (
                       <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-48 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
                         {pastVisits.map((v: any) => (
@@ -1937,12 +1983,14 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                   </div>
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
                       onClick={() => setShowVisitHistory(true)}
-                      className="h-8 shrink-0 gap-1.5 border-blue-500/40 bg-blue-50/60 text-xs font-bold text-blue-700 hover:bg-blue-100"
+                      title="Previous visit history"
+                      className="h-8 shrink-0 gap-1.5 rounded-l-none border-l border-border px-3 text-xs font-bold text-blue-700 hover:bg-blue-50 hover:text-blue-800"
                     >
-                      <Clock className="size-3.5" /> Previous visit history ({pastVisits.length})
+                      <Clock className="size-3.5" /> History
+                      <span className="rounded-full bg-blue-100 px-1.5 text-[10px] leading-4 text-blue-800">{pastVisits.length}</span>
                     </Button>
                   </div>
                 </div>

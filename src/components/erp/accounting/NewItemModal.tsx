@@ -1098,7 +1098,7 @@ export function NewItemModal({ open, onClose, onSuccess, initialName, defaultTyp
                     <MoneyInput value={salePrice} onChange={setSalePrice} placeholder="0" />
                   </FormField>
 
-                  {baseUnitsPerPurchase > 1 && (Number(purchasePrice) > 0 || Number(salePrice) > 0 || Number(mrp) > 0) && (<>
+                  {baseUnitsPerPurchase > 1 && !(type === "MEDICINE" && pkg.baseUnit === "ml") && (Number(purchasePrice) > 0 || Number(salePrice) > 0 || Number(mrp) > 0) && (<>
                     <div className="col-span-2 flex items-center justify-between gap-2 rounded-md border-l-2 border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30 px-2.5 py-1.5 text-xs">
                       <span className="font-semibold text-slate-600 dark:text-slate-300">Per {pkg.baseUnit || "unit"}</span>
                       <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">

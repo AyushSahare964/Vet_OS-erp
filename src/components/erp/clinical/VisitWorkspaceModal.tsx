@@ -161,8 +161,12 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
   // One-page view: all 10 consultation steps side by side in scrolling columns (billing stays its own tab).
   const [onePage, setOnePage] = useState(true);
   // Set once the form hands its bill to the billing tab; holds what to run after that bill is saved.
+  const [loaded, setLoaded] = useState<any>(null);
   const [fromForm, setFromForm] = useState<{ afterSave: () => Promise<void> } | null>(null);
-  useEffect(() => setFromForm(null), [visit?.visitId]);
+  useEffect(() => {
+    setFromForm(null);
+    if (!open) setLoaded(null);
+  }, [visit?.visitId, open]);
   const wide = onePage && tab === "consultation";
   const [rxJumpSections, setRxJumpSections] = useState<SectionJumpItem[]>(DEFAULT_RX_JUMP_SECTIONS);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -334,12 +338,12 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
         if (isCompleted) {
           setFinalizedVisit(fresh);
           setTab("completed");
-        } else if ((isReceptionist && !advisedMode) || visit?.openedFromReception || fresh.paymentRequestStatus === "pending") {
-          setTab("billing");
         }
       }
+      setLoaded(fresh || visit);
     } catch (e) {
       console.warn("Could not load fresh visit from MongoDB:", e);
+      toast.error("Could not load this visit. Close it and open it again.");
     }
   };
 
@@ -356,8 +360,6 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
       if (isCompleted) {
         setFinalizedVisit(visit);
         setTab("completed");
-      } else if ((isReceptionist && !advisedMode) || visit?.openedFromReception || visit?.paymentRequestStatus === "pending") {
-        setTab("billing");
       } else {
         setTab("consultation");
       }
@@ -1020,12 +1022,6 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
       if (isAlreadyCompleted) {
         setFinalizedVisit(visit);
         setTab("completed");
-      } else if (initialTab) {
-        setFinalizedVisit(null);
-        setTab(initialTab);
-      } else if (isReceptionist || visit.paymentRequestStatus === "pending") {
-        setFinalizedVisit(null);
-        setTab("billing");
       } else {
         setFinalizedVisit(null);
         setTab("consultation");
@@ -1655,18 +1651,25 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
     </div>
   );
 
-  // Only for a visit with nothing billed yet: the form writes the whole bill, so reopening a billed
-  // visit in it would overwrite its items and post the accounts a second time.
-  const billed = (activeVisit || visit) as any;
-  const useBillForm = open && tab === "consultation" && !advisedMode && !billed?.inventoryDeducted && !billed?.items?.length;
+  // Shown once the saved visit has been read, so the form starts from its current bill
+  const ready = !visit?.visitId || loaded?.visitId === visit.visitId;
+  const useBillForm = open && tab === "consultation" && ready;
+
   const proceedFromForm = (bill: any, afterSave: () => Promise<void>) => {
+    const saved: any = (loaded || visit)?.prescriptionData || {};
+    const added: any = bill.prescriptionData || {};
     const rx = {
-      ...((activeVisit || visit)?.prescriptionData || {}),
-      ...(bill.prescriptionData || {}),
+      ...saved,
+      ...added,
+      ...Object.fromEntries(
+        ["immediateMedicines", "prescribedMedicines", "injectables", "consumables"]
+          .filter((k) => added[k])
+          .map((k) => [k, [...(saved[k] || []), ...added[k]]]),
+      ),
       ...(bill.vitals?.weight ? { weight: bill.vitals.weight, weightUnit: bill.vitals.weightUnit } : {}),
       ...(bill.vitals?.temp ? { bodyTemperature: bill.vitals.temp, temperatureUnit: bill.vitals.tempUnit } : {}),
     } as IPrescriptionData;
-    setLines(bill.items.map((l: any, i: number) => ({ ...l, id: `form-${i}` })));
+    setLines(bill.items.map((l: any, i: number) => ({ ...l, id: l.id || `form-${i}` })));
     setBillType(bill.billType);
     setOverallDisc({ value: bill.billDiscount || 0, type: "fixed" });
     setDiagnosis(bill.diagnosis || "");
@@ -1689,7 +1692,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
           />
         )}
 
-    <Dialog open={open && !useBillForm} onOpenChange={(val) => !val && onClose()}>
+    <Dialog open={open && tab !== "consultation"} onOpenChange={(val) => !val && onClose()}>
       <DialogContent className={cn("flex flex-col p-0 overflow-hidden transition-all duration-300 h-[92vh] max-h-[92vh] w-[98vw] rounded-2xl sm:rounded-2xl", wide ? "max-w-[1760px]" : "max-w-[1480px]", fromForm && STEP_DIALOG)} overlayClassName={fromForm ? "!animate-none" : undefined}>
         {/* ── Top Bar Header ────────────────────────────────────────────── */}
         <div className={cn("border-b border-border bg-card px-6 py-4 flex items-center justify-between", wide && "py-2")}>
@@ -1827,53 +1830,6 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
             {!wide && vetRow}
 
             {/* ── Prescription Workflow Module (Sections + Live Summary Panel) ── */}
-            {!fromForm && <PrescriptionWorkflow
-              key={activeVisit?.visitId || visit?.visitId}
-              visit={activeVisit || visit}
-              visitDate={visitDate}
-              onVisitDateChange={(d) => {
-                pickedDate.current = { visitId: (activeVisit?.visitId || visit?.visitId) as string, date: d };
-                setVisitDate(d);
-                setActiveVisit((prev: any) => (prev ? { ...prev, date: d } : prev));
-              }}
-              prescriptionData={prescriptionData || activeVisit?.prescriptionData || visit?.prescriptionData}
-              petDetails={petDetails}
-              catalogItems={catalogItems}
-              onSavePrescription={handleSavePrescription}
-              onProceedToBilling={handleProceedToBilling}
-              onOpenPrint={() => setShowRxPrint(true)}
-              doctorName={activeDoctorName}
-              onJumpSectionsChange={setRxJumpSections}
-              onPrescriptionDataChange={(newRx) => setPrescriptionData(newRx)}
-              onBackgroundSyncStateChange={setIsSyncingPrescription}
-              advisedMode={advisedMode}
-              compact={wide}
-              headerSlot={wide ? vetRow : undefined}
-              onVisitUpdated={(updated) => {
-                setActiveVisit(updated);
-                if (updated.date) setVisitDate(updated.date);
-                if (updated.prescriptionData) {
-                  setPrescriptionData(updated.prescriptionData);
-                }
-                if (updated.clinicalNotes) setClinicalNotes(updated.clinicalNotes);
-                if (updated.diagnosis) setDiagnosis(updated.diagnosis);
-              }}
-              onSyncLines={(newLines) => {
-                setLines(newLines.map((l: any, idx: number) => ({
-                  ...l,
-                  id: l.id || `rx-line-${idx}-${Date.now()}`,
-                })));
-              }}
-              onRefreshVisit={async () => {
-                const vId = activeVisit?.visitId || visit?.visitId;
-                if (vId) {
-                  await loadFreshVisit(vId);
-                }
-              }}
-              onClonePrevious={handleCloneTreatment}
-              onViewHistory={handleViewHistory}
-              pastVisits={historyVisits}
-            />}
           </div>
 
           {tab === "billing" && (
@@ -3637,6 +3593,8 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
           headerSlot={consultBar}
           pastVisits={historyVisits}
           initialPet={onePageVisit}
+          key={visit?.visitId}
+          existing={ready && (loaded || visit) ? { ...(loaded || visit), overallDiscount: restoredDiscount(loaded || visit) } : undefined}
         />
       )}
     </>

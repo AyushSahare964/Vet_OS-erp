@@ -24,6 +24,7 @@ import {
   convertToBase,
   convertFromBase,
   resolveUnitPrice,
+  isWholePackLiquid,
   stockDisplayLabel,
   type PackagingHierarchy,
 } from "@/lib/inventory/packagingUtils";
@@ -195,16 +196,16 @@ export function computePrescriptionQty(
 }
 
 export function buildPrescriptionDirection(it: Partial<InventoryItemLine>): string {
-  const dose = `${it.dose !== undefined && it.dose !== null ? it.dose : 1} ${it.unit || "Tablet"}`;
-  const freq = it.frequency || "Twice daily (BID)";
-  const dur = it.duration ? (String(it.duration).toLowerCase().includes("day") ? String(it.duration) : `${it.duration} days`) : "5 days";
+  const dose = `${it.dose !== undefined && it.dose !== null ? it.dose : 1} ${it.unit !== "ml" && isWholePackLiquid(it.packagingHierarchy) ? "ml" : it.unit || "Tablet"}`;
+  const freq = it.frequency || "";
+  const dur = it.duration ? (String(it.duration).toLowerCase().includes("day") ? String(it.duration) : `${it.duration} days`) : "";
   
   const whenParts: string[] = [];
   if (it.timing) whenParts.push(it.timing);
   if (it.time) whenParts.push(it.time);
   const whenStr = whenParts.length > 0 ? whenParts.join(" (") + (whenParts.length > 1 ? ")" : "") : "";
 
-  const parts = [dose, freq, whenStr, `for ${dur}`].filter(Boolean);
+  const parts = [dose, freq, whenStr, dur && `for ${dur}`].filter(Boolean) as string[];
   if (it.route && it.route !== "Oral") {
     parts.unshift(it.route);
   }

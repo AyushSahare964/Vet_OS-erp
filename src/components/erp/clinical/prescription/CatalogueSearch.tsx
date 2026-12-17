@@ -10,6 +10,8 @@ import { useInventory } from "@/components/erp/inventory/useInventoryStore";
 export type CatalogueType = "medicine" | "injection" | "food" | "accessory" | "consumable";
 
 export interface CatalogueSearchProps {
+  /** Start with this text typed and the list open (re-searching from a picked item's name). */
+  initialQuery?: string;
   type: CatalogueType;
   placeholder?: string;
   onSelect: (item: any) => void;
@@ -99,6 +101,27 @@ export function filterByCatalogueType(items: any[], type: CatalogueType): any[] 
   });
 }
 
+const squash = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** Every typed word must appear (any order; spaces and punctuation ignored). Names that start with it come first. */
+export function smartSearch(items: any[], query: string): any[] {
+  const words = query.split(/\s+/).map(squash).filter(Boolean);
+  if (!words.length) return items;
+  const q = squash(query);
+  const rank = (it: any) => {
+    const name = squash(it.name);
+    if (name.startsWith(q)) return 0;
+    if (String(it.name ?? "").toLowerCase().split(/[^a-z0-9]+/).some((w) => w.startsWith(words[0]!))) return 1;
+    return name.includes(q) ? 2 : 3;
+  };
+  return items
+    .filter((it) => {
+      const hay = [it.name, it.genericName, it.brand, it.itemCode || it.id, it.sku].map(squash).join(" ");
+      return words.every((w) => hay.includes(w));
+    })
+    .sort((a, b) => rank(a) - rank(b));
+}
+
 export function CatalogueSearch({
   type,
   placeholder,
@@ -108,10 +131,11 @@ export function CatalogueSearch({
   className,
   autoClearOnSelect = true,
   allowCustomAdd = true,
+  initialQuery = "",
 }: CatalogueSearchProps) {
-  const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState(initialQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
+  const [isOpen, setIsOpen] = useState(Boolean(initialQuery));
   const [loading, setLoading] = useState(false);
   const [serverItems, setServerItems] = useState<any[]>([]);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -191,24 +215,11 @@ export function CatalogueSearch({
     const q = debouncedQuery.toLowerCase();
     const excludeSet = new Set(excludeCodes.map((c) => String(c).toLowerCase()));
 
-    return availableItems.filter((item) => {
+    const pool = availableItems.filter((item) => {
       const code = String(item.itemCode || item.id || "").toLowerCase();
-      if (code && excludeSet.has(code)) return false;
-
-      const name = String(item.name || "").toLowerCase();
-      const generic = String(item.genericName || "").toLowerCase();
-      const brand = String(item.brand || "").toLowerCase();
-      const sku = String(item.sku || "").toLowerCase();
-
-      if (!q) return true;
-      return (
-        name.includes(q) ||
-        generic.includes(q) ||
-        brand.includes(q) ||
-        code.includes(q) ||
-        sku.includes(q)
-      );
+      return !(code && excludeSet.has(code));
     });
+    return smartSearch(pool, q);
   }, [availableItems, debouncedQuery, excludeCodes]);
 
   // Keyboard: highlighted row in the dropdown (ArrowUp/Down move it, Enter picks it)
@@ -265,6 +276,7 @@ export function CatalogueSearch({
         <Search className="absolute left-3 size-4 text-muted-foreground pointer-events-none" />
         <Input
           type="text"
+          autoFocus={Boolean(initialQuery)}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);

@@ -35,6 +35,10 @@ describe("removedQuantities", () => {
     const r = removedQuantities(old, [{ itemCode: "M1", name: "A", quantity: 1 }, { name: "No code", quantity: 2 }]);
     expect(r.map((x) => [x.name, x.quantity])).toEqual([["A", 2], ["B", 1]]);
   });
+  it("reversed arguments give what was added (used to deduct only new stock on a re-save)", () => {
+    const added = removedQuantities([...old, { itemCode: "M1", name: "A", quantity: 2 }], old);
+    expect(added.map((x) => [x.name, x.quantity])).toEqual([["A", 2]]);
+  });
   it("nothing removed when the bill only grows", () => {
     expect(removedQuantities(old, [...old, { itemCode: "M3", name: "C", quantity: 5 }])).toEqual([]);
   });

@@ -1325,6 +1325,14 @@ export const finalizeVisitAndBillFn = createServerFn({ method: "POST" })
     const stockAlreadyTaken = Boolean(visit.inventoryDeducted);
     const itemsBefore: any[] = stockAlreadyTaken ? JSON.parse(JSON.stringify(visit.items ?? [])) : [];
 
+    // What an earlier save already posted to the books; only the difference is posted this time
+    const prevPaid = Number(visit.amountPaid) || 0;
+    const prev = stockAlreadyTaken
+      ? { total: Number(visit.totalAmount) || 0, taxable: Number(visit.taxableAmount) || 0, gst: Number(visit.gstAmount) || 0 }
+      : { total: 0, taxable: 0, gst: 0 };
+    // Money already received is never erased by a later save
+    data.amountPaid = Math.max(data.amountPaid, prevPaid);
+
     // Bill edit protection (§3.3)
     if (visit.amountPaid && data.totalAmount < visit.amountPaid) {
       throw new Error(
@@ -1368,8 +1376,9 @@ export const finalizeVisitAndBillFn = createServerFn({ method: "POST" })
     }
 
     // 2. FEFO Inventory Deduction & Ledger Recording (ONLY if not already deducted!)
-    if (!visit.inventoryDeducted) {
-      for (const item of data.items) {
+    // First save takes every item from stock; a later save takes only what was added since
+    {
+      for (const item of (stockAlreadyTaken ? removedQuantities(data.items as any[], itemsBefore) : data.items)) {
         if (item.itemCode || item.lineType === "Pharmacy" || item.lineType === "Vaccine" || item.lineType === "Food" || item.lineType === "Accessory") {
 
         try {
@@ -1447,28 +1456,39 @@ export const finalizeVisitAndBillFn = createServerFn({ method: "POST" })
 
     // 2. Post Double-Entry Journal in Accounting
     try {
-      const jvNo = await nextSeq("journal_entry", "JV", 4);
+      const diff = (next: number, before: number) => roundMoney(next - before);
+      const total = diff(data.totalAmount, prev.total);
+      const paidNow = diff(data.amountPaid, prevPaid);
       const isCashOrBank = data.paymentMode === "Cash" || data.paymentMode === "UPI" || data.paymentMode === "Card";
       const debitAccount = isCashOrBank ? "1200" : "1300"; // HDFC/Cash or Accounts Receivable
 
-      await FinanceTransaction.create({
-        type: "journal",
-        data: {
-          journalNo: jvNo,
-          date: data.date || new Date().toISOString().slice(0, 10),
-          voucherType: "Sales Invoice",
-          lines: [
-            { account: debitAccount, debit: data.totalAmount, credit: 0 },
-            { account: "4100", debit: 0, credit: data.taxableAmount },
-            ...(data.gstAmount > 0 ? [{ account: "2200", debit: 0, credit: data.gstAmount }] : []),
-          ],
-          narration: `Clinical Invoice ${visit.invoiceNo} for ${visit.petName} (Owner: ${visit.ownerName})`,
-          isOpeningEntry: false,
-          isAccrual: false,
-        },
-      });
+      // A reduced bill posts the same entry with debit and credit swapped
+      const line = (account: string, amount: number, side: "debit" | "credit") => {
+        const flip = amount < 0;
+        const isDebit = (side === "debit") !== flip;
+        return { account, debit: isDebit ? Math.abs(amount) : 0, credit: isDebit ? 0 : Math.abs(amount) };
+      };
+      const gst = diff(data.gstAmount, prev.gst);
+      if (total || gst || diff(data.taxableAmount, prev.taxable)) {
+        await FinanceTransaction.create({
+          type: "journal",
+          data: {
+            journalNo: await nextSeq("journal_entry", "JV", 4),
+            date: data.date || new Date().toISOString().slice(0, 10),
+            voucherType: "Sales Invoice",
+            lines: [
+              line(debitAccount, total, "debit"),
+              line("4100", diff(data.taxableAmount, prev.taxable), "credit"),
+              ...(gst ? [line("2200", gst, "credit")] : []),
+            ],
+            narration: `Clinical Invoice ${visit.invoiceNo} for ${visit.petName} (Owner: ${visit.ownerName})${stockAlreadyTaken ? " (bill edited)" : ""}`,
+            isOpeningEntry: false,
+            isAccrual: false,
+          },
+        });
+      }
 
-      if (data.amountPaid > 0) {
+      if (paidNow > 0) {
         const peNo = await nextSeq("payment_entry", "PE", 4);
         await FinanceTransaction.create({
           type: "payment",
@@ -1481,7 +1501,7 @@ export const finalizeVisitAndBillFn = createServerFn({ method: "POST" })
             modeOfPayment: data.paymentMode,
             bankAccount: data.paymentMode === "Cash" ? "Cash on Hand" : "HDFC Current",
             referenceNo: data.trxRef || visit.invoiceNo,
-            paidAmount: data.amountPaid,
+            paidAmount: paidNow,
             narration: `Payment received for ${visit.invoiceNo}`,
             references: [
               {
@@ -1490,7 +1510,7 @@ export const finalizeVisitAndBillFn = createServerFn({ method: "POST" })
                 dueDate: effectiveDueDate || visit.date,
                 invoiceAmount: data.totalAmount,
                 outstanding: balanceDue,
-                allocatedAmount: data.amountPaid,
+                allocatedAmount: paidNow,
               },
             ],
           },
