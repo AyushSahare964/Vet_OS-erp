@@ -202,9 +202,9 @@ export function buildPrescriptionDirection(it: Partial<InventoryItemLine>): stri
   const whenParts: string[] = [];
   if (it.timing) whenParts.push(it.timing);
   if (it.time) whenParts.push(it.time);
-  const whenStr = whenParts.length > 0 ? whenParts.join(" (") + (whenParts.length > 1 ? ")" : "") : "After Food";
+  const whenStr = whenParts.length > 0 ? whenParts.join(" (") + (whenParts.length > 1 ? ")" : "") : "";
 
-  const parts = [dose, freq, whenStr, `for ${dur}`];
+  const parts = [dose, freq, whenStr, `for ${dur}`].filter(Boolean);
   if (it.route && it.route !== "Oral") {
     parts.unshift(it.route);
   }
@@ -966,7 +966,7 @@ export function InventoryItemSection({
           <table className="w-full text-xs">
             <thead>
               <tr className="bg-muted/40 border-b border-border text-left font-semibold text-muted-foreground">
-                <th className="px-3 py-2">Item Name</th>
+                <th className="px-3 py-2 w-[34%] min-w-[150px]">Item Name</th>
                 {section === "IMMEDIATE_MED" ? (
                   <>
                     <th className="px-2 py-2 text-center w-20">Dose</th>
@@ -1022,7 +1022,7 @@ export function InventoryItemSection({
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] text-muted-foreground flex items-center gap-1.5 mt-0.5 flex-wrap">
+                      <div className="text-[10px] text-muted-foreground flex items-center gap-x-1 gap-y-0 mt-0.5 flex-wrap">
                         {it.itemCode && <span className="font-mono">{it.itemCode}</span>}
                         {it.brand && <span>· {it.brand}</span>}
                         {it.strength && <span>· {it.strength}</span>}

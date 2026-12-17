@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
+  ArrowRight,
   X,
   Plus,
   Trash2,
@@ -21,8 +22,15 @@ import {
   Tag,
   Calendar,
   FlaskConical,
+  Stethoscope,
+  Clock,
+  Copy,
+  Weight,
+  Thermometer,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { RxEntryGrid } from "@/components/erp/clinical/prescription/RxEntryGrid";
+import { buildPrescriptionDirection, type InventoryItemLine } from "@/components/erp/clinical/prescription/InventoryItemSection";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
@@ -55,12 +63,12 @@ import { finalizeVisitAndBillFn } from "@/lib/mongodb/serverFns/clinical";
 import { listApprovedDoctorsFn } from "@/lib/mongodb/serverFns/auth";
 import { getBranchStateCodeFn } from "@/lib/mongodb/serverFns/branches";
 import { getItemsFn, type InventoryItemRow } from "@/lib/mongodb/serverFns/inventory";
-import { getAvailableUnits, convertToBase, type PackagingHierarchy } from "@/lib/inventory/packagingUtils";
+import { convertToBase, hierarchyOf, unitsOf, sellingUnitOf, priceForUnit, type PackagingHierarchy } from "@/lib/inventory/packagingUtils";
 import { useErp } from "@/lib/erp/store";
 import { useInventory, type Medicine, type ProductType } from "@/components/erp/inventory/useInventoryStore";
 import { ProductMasterWizardDialog } from "@/components/erp/inventory/ProductMasterWizardDialog";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import { cn, STEP_DIALOG } from "@/lib/utils";
 import { OwnerPetRegistrationModal } from "@/components/erp/crm/OwnerPetRegistrationModal";
 import { InvoicePrintView } from "@/components/erp/clinical/InvoicePrintView";
 import { vetNameOf } from "@/lib/clinical/attendingVet";
@@ -88,7 +96,11 @@ interface InvoiceGridLine {
   isFee?: boolean | undefined;
   /** Id of the ordered lab test this line bills. */
   labTestId?: string | undefined;
+  /** Consultation mode: which Rx popup section produced this line (so re-saving that section replaces its lines). */
+  rxSection?: string | undefined;
 }
+
+type RxKey = "IMMEDIATE_MED" | "PRESCRIBED_MED" | "INJECTABLE" | "CONSUMABLE";
 
 const FEE_PRESETS = [
   { code: "FREE", label: "Free / Follow-up", amount: 0 },
@@ -209,9 +221,20 @@ interface Props {
   initialPet?: any;
   /** Receptionist "Doctor-Advised Medicine": doctor not on site; the bill records who prescribed and who dispensed. */
   advisedMode?: boolean;
+  /** The doctor's own consultation (one-page view): same form as the advised invoice, but the vet is the prescriber and the bill belongs to the open visit. */
+  consultMode?: boolean;
+  /** Consult mode only: rendered at the very top of the form (attending vet, sign, print). */
+  headerSlot?: React.ReactNode;
+  /** Consultation mode: nothing is saved here; the bill is handed to the Billing & Settlement screen. */
+  onProceed?: (bill: any, afterSave: () => Promise<void>) => void;
+  /** Keeps the form (and everything typed in it) alive while another screen is shown. */
+  hidden?: boolean;
+  /** Consultation mode: earlier visits of this patient, offered when the Previous history field is clicked. */
+  pastVisits?: any[];
 }
 
-export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialPet, advisedMode }: Props) {
+export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialPet, advisedMode: advisedProp, consultMode = false, headerSlot, onProceed, hidden = false, pastVisits = [] }: Props) {
+  const advisedMode = !!(advisedProp || consultMode);
   const { currentUser, role, roleId } = useErp();
   // Receptionist invoices always carry a "given by reception" note; the prescribing doctor is optional unless advisedMode.
   const byReception = roleId === "reception";
@@ -230,6 +253,40 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
   const [soldBy, setSoldBy] = useState(activeDoctorName || "");
   const [customSoldBy, setCustomSoldBy] = useState("");
   const [advisedDoctor, setAdvisedDoctor] = useState("");
+  // Consultation mode: weight / temperature shown in the patient strip, saved onto the visit's vitals
+  const [vWeight, setVWeight] = useState("");
+  const [vTemp, setVTemp] = useState("");
+  const [prevHistory, setPrevHistory] = useState("");
+  const [histOpen, setHistOpen] = useState(false);
+  const [showVisitHistory, setShowVisitHistory] = useState(false);
+  // Consultation mode: the Rx popup (same sections as the classic consultation) fills the bill on Save
+  const [rxOpen, setRxOpen] = useState(false);
+  const [rx, setRx] = useState<Record<RxKey, InventoryItemLine[]>>({
+    IMMEDIATE_MED: [],
+    PRESCRIBED_MED: [],
+    INJECTABLE: [],
+    CONSUMABLE: [],
+  });
+  // One line per earlier visit: what it was for and what was prescribed, ready to drop into the field
+  const histText = (v: any) => {
+    const complaint = String(v.prescriptionData?.symptomsText || v.clinicalNotes || "").trim();
+    const rx = (Array.isArray(v.items) ? v.items : []).map((i: any) => i?.name).filter(Boolean).slice(0, 4).join(", ");
+    return `Visit ${v.date || ""}: ${[v.diagnosis && `Dx ${v.diagnosis}`, complaint && complaint.slice(0, 120), rx && `Rx ${rx}`].filter(Boolean).join(" · ") || "no details recorded"}`;
+  };
+  const [vWeightUnit, setVWeightUnit] = useState<"kg" | "lb">("kg");
+  const [vTempUnit, setVTempUnit] = useState<"°C" | "°F">("°C");
+  useEffect(() => {
+    if (!consultMode || !open) return;
+    const v = initialPet?.vitals || {};
+    setVWeight(String(v.weightKg ?? v.weight ?? ""));
+    setVTemp(String(v.temp ?? v.tempC ?? ""));
+    setVWeightUnit(v.weightUnit === "lb" ? "lb" : "kg");
+    setPrevHistory(String(initialPet?.previousHistory ?? ""));
+    setVTempUnit(v.tempUnit === "°F" ? "°F" : "°C");
+  }, [consultMode, open, initialPet?.vitals]);
+  useEffect(() => {
+    if (consultMode && open && initialPet?.doctorName) setAdvisedDoctor(initialPet.doctorName);
+  }, [consultMode, open, initialPet?.doctorName]);
   const [doctors, setDoctors] = useState<{ id: string; name: string }[]>([]);
   const [linkTo, setLinkTo] = useState<"COUNTER_SALE" | "CLIENT_ACCOUNT">("COUNTER_SALE");
   const [mobileNo, setMobileNoRaw] = useState("");
@@ -588,41 +645,9 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
   };
 
   // Quick select an item from the category / inventory browse
-  // A linked item only sells in the units its inventory record actually has:
-  // 1) its saved packaging chain (Box/Strip/Tablet), else
-  // 2) the pack size written in its name/generic name, e.g. "relaxzyme (1*10)" = 1 strip of 10 tablets, else
-  // 3) just its own unit. Nothing is invented.
-  const hierarchyOf = (it: InventoryItemRow): PackagingHierarchy => {
-    if (it.packagingHierarchy) return it.packagingHierarchy as PackagingHierarchy;
-    const unit = it.unit || it.salesUom || "PCS";
-    const pack = /\((\d+)\s*[*xX×]\s*(\d+)\)/.exec(`${it.genericName ?? ""} ${it.name} ${it.description ?? ""}`);
-    if (pack && /^(tablet|capsule)$/i.test(unit)) {
-      const strips = Number(pack[1]);
-      const perStrip = Number(pack[2]);
-      if (perStrip > 1) {
-        return strips > 1
-          ? {
-              baseUnit: unit, purchaseUnit: "Box", baseUnitsPerPurchase: strips * perStrip, hasIntermediateUnit: true,
-              intermediateUnit: "Strip", intermediateUnitsPerPurchase: strips, baseUnitsPerIntermediate: perStrip,
-            }
-          : { baseUnit: unit, purchaseUnit: "Strip", baseUnitsPerPurchase: perStrip, hasIntermediateUnit: false };
-      }
-    }
-    return { baseUnit: unit, purchaseUnit: unit, baseUnitsPerPurchase: 1, hasIntermediateUnit: false };
-  };
   const hierarchy = selectedItem ? hierarchyOf(selectedItem) : undefined;
-  const unitsOf = (h: PackagingHierarchy) => [...new Set(getAvailableUnits(h))].reverse(); // Box / Strip / Tablet
   const uomOptions = hierarchy ? unitsOf(hierarchy) : COMMON_UOMS;
 
-  // The saved sale price is per the item's selling unit (e.g. ₹37 per Tablet). Price for any other
-  // unit = that price x (base units in that unit / base units in the selling unit). Matches the real data.
-  const sellingUnitOf = (it: InventoryItemRow, h: PackagingHierarchy) =>
-    it.salesUom && unitsOf(h).includes(it.salesUom) ? it.salesUom : h.baseUnit;
-  const priceForUnit = (it: InventoryItemRow, u: string, h: PackagingHierarchy) => {
-    const price = it.defaultSalePrice || it.mrp || 0;
-    const ratio = convertToBase(1, u, h) / convertToBase(1, sellingUnitOf(it, h), h);
-    return Math.round(price * ratio * 100) / 100;
-  };
   const baseQtyOf = (qty: number, unit: string, h: PackagingHierarchy | undefined) =>
     h ? convertToBase(qty, unit, h) : qty;
 
@@ -747,6 +772,106 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
   const balanceDue = useMemo(() => {
     return Math.max(0, totals.grandTotal - effectivePaidAmount);
   }, [totals.grandTotal, effectivePaidAmount]);
+
+  const rxTabs: { key: RxKey; label: string; icon: React.ReactNode; type: "medicine" | "injection" | "consumable"; title: string; subtitle: string }[] = [
+    { key: "IMMEDIATE_MED", label: "Immediate medicine", icon: <Pill className="size-4 text-emerald-600" />, type: "medicine", title: "Immediate Medication (Administered Now)", subtitle: "Medicines given on-spot in the clinic during consultation" },
+    { key: "PRESCRIBED_MED", label: "Prescribed (home)", icon: <Pill className="size-4 text-blue-600" />, type: "medicine", title: "Prescribed Medicine (For Home)", subtitle: "Oral medication course prescribed for pet parent to administer" },
+    { key: "INJECTABLE", label: "Injection / Vaccine", icon: <Syringe className="size-4 text-purple-600" />, type: "injection", title: "Injectable / Vaccine Administration", subtitle: "Injections & vaccines administered by doctor or veterinary nurse" },
+    { key: "CONSUMABLE", label: "Consumables", icon: <Package className="size-4 text-amber-600" />, type: "consumable", title: "Consumables", subtitle: "Gloves, gauze, syringes, IV sets and other items used on the patient" },
+  ];
+  // A pill opens the popup and drops the cursor straight into that section's search box
+  const openRx = (key: RxKey) => {
+    setRxOpen(true);
+    setTimeout(() => document.querySelector<HTMLInputElement>(`#rx-${key} input`)?.focus(), 200);
+  };
+
+  // Rx popup Save: turn this section's items into bill lines (replacing the ones it added before).
+  // Prescribed (home) medicines from outside the clinic have no stock/price: they stay on the prescription only.
+  const rxLinesFor = (key: RxKey): InvoiceGridLine[] => {
+    const billed = rx[key].filter((i) => key !== "PRESCRIBED_MED" || i.itemCode);
+    const gst = invoiceType === "NON_GST" ? 0 : key === "CONSUMABLE" ? 18 : 12;
+    return billed.map((i, n) => {
+      const qty = Number(i.quantity) > 0 ? Number(i.quantity) : 1;
+      const price = Math.max(0, Number(i.unitPrice) || 0);
+      const disc = Math.min(100, Math.max(0, Number(i.discountPercent) || 0));
+      return {
+        id: `rx_${key}_${i.id}`,
+        sNo: n + 1,
+        itemName: i.name,
+        itemDescription: key === "CONSUMABLE" ? undefined : buildPrescriptionDirection(i) || undefined,
+        tag: "",
+        quantity: qty,
+        uom: i.dispensingUnit || i.unit || "PCS",
+        salePrice: price,
+        discountPct: disc,
+        gstRate: gst,
+        amount: Math.max(0, qty * price * (1 - disc / 100)),
+        itemCode: i.itemCode,
+        quantityBase: i.itemCode ? Number(i.quantityBase) || qty : undefined,
+        rxSection: key,
+      };
+    });
+  };
+
+  const commitRx = (key: RxKey) => {
+    const newLines = rxLinesFor(key);
+    setLines((prev) => renumber([...prev.filter((l) => l.rxSection !== key), ...newLines]));
+    toast.success(newLines.length ? `${newLines.length} item${newLines.length > 1 ? "s" : ""} added to the bill` : "Section saved");
+    setRxOpen(false);
+  };
+
+  // "Save & proceed" / closing the popup: every section goes on the bill, then on to payment
+  const commitAllRx = () => {
+    const all = (["IMMEDIATE_MED", "PRESCRIBED_MED", "INJECTABLE", "CONSUMABLE"] as RxKey[]).flatMap(rxLinesFor);
+    setLines((prev) => renumber([...prev.filter((l) => !l.rxSection), ...all]));
+    if (all.length) toast.success(`${all.length} item${all.length > 1 ? "s" : ""} added to the bill`);
+    setRxOpen(false);
+  };
+  const proceedToPayment = () => {
+    commitAllRx();
+    setTimeout(() => document.getElementById("bill-settlement")?.scrollIntoView({ behavior: "smooth", block: "center" }), 250);
+  };
+
+  // "Repeat / Copy Previous Prescription": add an earlier visit's medicines to this bill (fees and lab lines are left to the fee chips / Lab Tests)
+  const copyPreviousRx = (v: any) => {
+    const src = (Array.isArray(v.items) ? v.items : []).filter(
+      (i: any) => i?.name && i.lineType !== "Consultation" && i.lineType !== "Diagnostic" && !/consultation/i.test(String(i.name))
+    );
+    const fresh = src.filter(
+      (i: any) => !lines.some((l) => (i.itemCode && l.itemCode === i.itemCode) || (!i.itemCode && l.itemName === i.name))
+    );
+    if (fresh.length === 0) {
+      toast.error(src.length ? "Those items are already on this bill." : "No prescribed items found in that visit.");
+      return;
+    }
+    setLines((prev) =>
+      renumber([
+        ...prev,
+        ...fresh.map((i: any, n: number): InvoiceGridLine => {
+          const qty = Number(i.quantity) > 0 ? Number(i.quantity) : 1;
+          const price = Math.max(0, Number(i.unitPrice) || 0);
+          const disc = Math.min(100, Math.max(0, Number(i.discountPercent) || 0));
+          return {
+            id: `prev_${Date.now()}_${n}`,
+            sNo: prev.length + n + 1,
+            itemName: i.name,
+            itemDescription: i.dosageInstructions || undefined,
+            tag: "",
+            quantity: qty,
+            uom: i.unit || "PCS",
+            salePrice: price,
+            discountPct: disc,
+            gstRate: invoiceType === "NON_GST" ? 0 : Math.max(0, Number(i.gstRate) || 0),
+            amount: Math.max(0, qty * price * (1 - disc / 100)),
+            itemCode: i.itemCode || undefined,
+            quantityBase: i.itemCode ? Number(i.quantityBase) || qty : undefined,
+          };
+        }),
+      ])
+    );
+    toast.success(`${fresh.length} item${fresh.length > 1 ? "s" : ""} copied from ${v.visitId || "previous visit"}`);
+    setShowVisitHistory(false);
+  };
 
   // Push line to grid (Green [+] button)
   const handleAddLine = () => {
@@ -883,7 +1008,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
 
   // Keyboard shortcuts (F9 Save, F10 Save & Print, Esc)
   useEffect(() => {
-    if (!open) return;
+    if (!open || hidden) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "F9") {
         e.preventDefault();
@@ -895,10 +1020,10 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [open, lines, lab, totals, clientName, mobileNo, paymentMode, paidAmount, paymentType, paymentDueDate]);
+  }, [open, hidden, lines, lab, totals, clientName, mobileNo, paymentMode, paidAmount, paymentType, paymentDueDate]);
 
   const handleSave = async (andPrint = false) => {
-    if (lines.length === 0) {
+    if (lines.length === 0 && !onProceed) {
       toast.error("Please add at least one line item to the invoice");
       return;
     }
@@ -953,15 +1078,17 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
       }
 
       const dispenserName = soldBy === "Other" ? customSoldBy.trim() || "Staff" : soldBy;
-      if (advisedMode && !advisedDoctor) {
+      if (advisedMode && !consultMode && !advisedDoctor) {
         toast.error("Select the doctor who advised this medicine.");
         setSaving(false);
         return;
       }
       // Advised bill: the doctor is the prescriber on the visit, the receptionist is recorded as the dispenser.
       // The doctor on the visit is the prescriber (advised doctor), or the logged-in vet; never the dispensing receptionist.
-      const effectiveDoctorName = advisedDoctor || vetNameOf(currentUser);
-      const advisedNote = advisedDoctor
+      const effectiveDoctorName = advisedDoctor || initialPet?.doctorName || vetNameOf(currentUser);
+      const advisedNote = consultMode
+        ? ""
+        : advisedDoctor
         ? `Doctor contacted: ${advisedDoctor}. Medicine dispensed on his order. Dispensed by ${activeDoctorName} (Reception).`
         : byReception
         ? `Dispensed by ${activeDoctorName} (Reception).`
@@ -974,6 +1101,22 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
         paymentType !== "FULL" && balanceDue > 0
           ? (paymentDueDate || addDaysToISO(docDate || todayIST(), 7))
           : undefined;
+
+      // What goes onto the visit's prescription: history + Rx popup sections (consultation) and the lab request
+      const prescriptionData: Record<string, unknown> = {
+        ...(consultMode && prevHistory.trim() ? { previousHistory: prevHistory.trim() } : {}),
+        ...(consultMode && rx.IMMEDIATE_MED.length ? { immediateMedicines: rx.IMMEDIATE_MED } : {}),
+        ...(consultMode && rx.PRESCRIBED_MED.length ? { prescribedMedicines: rx.PRESCRIBED_MED } : {}),
+        ...(consultMode && rx.INJECTABLE.length ? { injectables: rx.INJECTABLE } : {}),
+        ...(consultMode && rx.CONSUMABLE.length ? { consumables: rx.CONSUMABLE } : {}),
+        ...(orderedTests.length > 0
+          ? {
+              laboratoryRequired: true,
+              bloodTests: orderedTests,
+              followUpEntries: { BLOOD_TEST: { enabled: true, dueDate: lab.dueDate || docDate || todayIST() } },
+            }
+          : {}),
+      };
 
       const payload = {
         visitId: generatedVisitId,
@@ -997,7 +1140,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
         billType: invoiceType === "NON_GST" ? ("Non-GST" as const) : ("GST" as const),
         doctorName: effectiveDoctorName,
         diagnosis: advisedMode
-          ? diagnoses.join(", ") || "Doctor-Advised Medicine"
+          ? diagnoses.join(", ") || (consultMode ? "Clinical Consultation" : "Doctor-Advised Medicine")
           : deliveryTerms
           ? `Terms: ${deliveryTerms}`
           : customerType === "OTHER"
@@ -1005,15 +1148,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
           : "Counter Sale & Services",
         clinicalNotes: [advisedNote, symptoms.length > 0 && `Symptoms: ${symptoms.join(", ")}.`, remarksPrivate.trim()].filter(Boolean).join(" ") || undefined,
         // Saving the bill sends these to the Laboratory queue
-        ...(orderedTests.length > 0
-          ? {
-              prescriptionData: {
-                laboratoryRequired: true,
-                bloodTests: orderedTests,
-                followUpEntries: { BLOOD_TEST: { enabled: true, dueDate: lab.dueDate || docDate || todayIST() } },
-              },
-            }
-          : {}),
+        ...(Object.keys(prescriptionData).length ? { prescriptionData } : {}),
         items: lines.map((l, idx) => {
           const discPct = Math.min(100, Math.max(0, l.discountPct || 0));
           const gross = (l.quantity || 1) * (l.salePrice || 0);
@@ -1060,11 +1195,18 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
             }
           : {}),
         trxRef: hasInvoiceRef ? invoiceRefNo : undefined,
+        ...(consultMode
+          ? {
+              vitals: {
+                ...(initialPet?.vitals || {}),
+                ...(Number(vWeight) > 0 ? { weightKg: vWeightUnit === "lb" ? Math.round(Number(vWeight) * 0.45359237 * 10) / 10 : Number(vWeight), weight: Number(vWeight), weightUnit: vWeightUnit } : {}),
+                ...(Number(vTemp) > 0 ? { temp: Number(vTemp), tempUnit: vTempUnit } : {}),
+              },
+            }
+          : {}),
       };
 
-      const res = await finalizeVisitAndBillFn({ data: payload });
-      const invoiceLabel = res.invoiceNo || "Generated";
-
+      const bookFollowUps = async () => {
       if (followUpDates.length) {
         try {
           await Promise.all(
@@ -1097,6 +1239,20 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
           toast.error("Invoice saved, but follow-up appointments could not be booked.");
         }
       }
+      };
+
+      if (onProceed) {
+        // Shipping is a line of its own there; the whole-bill discount travels as an amount
+        const shipping = totals.shipping > 0
+          ? [{ lineType: "Service" as const, name: "Shipping & Packaging", quantity: 1, unitPrice: totals.shipping, gstRate: 0, discountPercent: 0 }]
+          : [];
+        onProceed({ ...payload, items: [...payload.items, ...shipping] }, bookFollowUps);
+        return;
+      }
+
+      const res = await finalizeVisitAndBillFn({ data: payload });
+      const invoiceLabel = res.invoiceNo || "Generated";
+      await bookFollowUps();
 
       if (paymentStatus === "Partial") {
         toast.success(
@@ -1129,6 +1285,95 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
     }
   };
 
+  const rxPopup = consultMode && (
+    <Dialog open={rxOpen} onOpenChange={(o) => (o ? setRxOpen(true) : commitAllRx())}>
+      <DialogContent className="flex h-[92vh] w-[96vw] max-w-[1500px] flex-col gap-3 overflow-hidden p-5">
+        <DialogTitle className="text-base font-bold">Prescription items</DialogTitle>
+        <RxEntryGrid tabs={rxTabs} rx={rx} setRx={setRx} catalogItems={inventoryItems} />
+        <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+          <span className="text-xs text-muted-foreground">
+            {Object.values(rx).reduce((n, a) => n + a.length, 0)} item(s) across all sections
+          </span>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" onClick={commitAllRx}>
+              Close
+            </Button>
+            <Button type="button" onClick={proceedToPayment} className="gap-1.5 font-bold">
+              <Check className="size-4" /> Save &amp; proceed
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+
+  const historyPopup = consultMode && (
+    <Dialog open={showVisitHistory} onOpenChange={setShowVisitHistory}>
+      <DialogContent className="max-h-[88vh] max-w-xl overflow-y-auto p-5">
+        <DialogTitle className="flex items-center gap-2 text-base font-bold">
+          <Clock className="size-4" /> Previous Visit History
+        </DialogTitle>
+        <p className="-mt-2 text-xs text-muted-foreground">
+          {initialPet?.petName} · {initialPet?.petId}
+        </p>
+        {pastVisits.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">No earlier visits for this patient.</p>}
+        {pastVisits.map((hv: any) => {
+          const w = hv.prescriptionData?.weight || hv.vitals?.weight || hv.vitals?.weightKg;
+          const t = hv.prescriptionData?.bodyTemperature || hv.vitals?.temp || hv.vitals?.tempC;
+          const meds: any[] = hv.prescriptionData?.prescribedMedicines?.length ? hv.prescriptionData.prescribedMedicines : (hv.items || []).filter((i: any) => i.lineType !== "Consultation");
+          return (
+            <div key={hv.visitId || hv._id} className="space-y-2.5 rounded-2xl border border-border bg-card p-3.5 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-bold text-primary">{hv.visitId || "RECORD"}</span>
+                  {hv.prescriptionNo && <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">{hv.prescriptionNo}</span>}
+                </div>
+                <span className="flex items-center gap-1 font-mono text-xs font-bold"><Calendar className="size-3 text-muted-foreground" />{hv.date}</span>
+              </div>
+              {(w || t) && (
+                <div className="flex gap-1.5 text-[11px] font-mono font-bold">
+                  {w && <span className="rounded bg-blue-50 px-2 py-0.5 text-blue-700">Weight: {w} {hv.prescriptionData?.weightUnit || hv.vitals?.weightUnit || "kg"}</span>}
+                  {t && <span className="rounded bg-rose-50 px-2 py-0.5 text-rose-700">Temp: {t} {hv.prescriptionData?.temperatureUnit || hv.vitals?.tempUnit || "°C"}</span>}
+                </div>
+              )}
+              {hv.diagnosis && (
+                <div>
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Diagnosis</div>
+                  <div className="mt-1 rounded-lg bg-muted/40 px-3 py-2 text-sm font-semibold">{hv.diagnosis}</div>
+                </div>
+              )}
+              {meds.length > 0 && (
+                <div>
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Prescribed Rx schedule ({meds.length})</div>
+                  <div className="mt-1 space-y-1">
+                    {meds.map((m: any, idx: number) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 rounded-lg bg-muted/30 px-3 py-1.5">
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-semibold">{m.name || m.medicineName}</div>
+                          <div className="truncate text-[11px] text-muted-foreground">
+                            {m.dosageInstructions || m.dosage || [m.dose && `${m.dose} ${m.dispensingUnit || m.unit || ""}`.trim(), m.frequency, m.duration].filter(Boolean).join(" · ")}
+                          </div>
+                        </div>
+                        {m.route && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold">{m.route}</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="flex items-center justify-between border-t border-border pt-2 text-xs">
+                <span className="flex items-center gap-1 text-muted-foreground"><Stethoscope className="size-3" />{hv.doctorName}</span>
+                {hv.totalAmount ? <span className="font-mono font-bold text-emerald-600">₹{hv.totalAmount}</span> : null}
+              </div>
+              <Button type="button" className="w-full gap-2 font-bold" onClick={() => copyPreviousRx(hv)}>
+                <Copy className="size-4" /> Repeat / Copy Previous Prescription
+              </Button>
+            </div>
+          );
+        })}
+      </DialogContent>
+    </Dialog>
+  );
+
   if (printableInvoice) {
     return (
       <InvoicePrintView
@@ -1143,20 +1388,64 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
   }
 
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent hideClose className="max-w-7xl p-0 overflow-hidden border-border bg-card shadow-2xl rounded-2xl">
+    <>
+    {historyPopup}
+    {rxPopup}
+    <Dialog open={open && !hidden} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent hideClose className={cn("flex max-h-[96vh] flex-col gap-0 p-0 overflow-hidden border-border bg-card shadow-2xl rounded-2xl", consultMode ? "w-[98vw] max-w-[1600px]" : "max-w-7xl", onProceed && STEP_DIALOG)} overlayClassName={onProceed ? "!animate-none" : undefined}>
         {/* Window Title Bar */}
         <div className="flex items-center justify-between border-b border-border bg-muted/40 px-5 py-3">
+          {consultMode ? (
+            <div className="flex items-center gap-3">
+              <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
+                <Stethoscope className="size-5" />
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold text-navy">Clinical Consultation — {initialPet?.petName || "Patient"}</h2>
+                  <span className="rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-bold text-primary">{initialPet?.petId}</span>
+                  {(initialPet?.species || initialPet?.breed) && (
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                      {[initialPet?.species, initialPet?.breed].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Owner: <span className="font-semibold text-foreground">{initialPet?.ownerName}</span>
+                  {initialPet?.ownerPhone ? ` (${initialPet.ownerPhone})` : ""} · Visit ID: <span className="font-mono">{initialPet?.visitId}</span>
+                </p>
+              </div>
+            </div>
+          ) : (
           <div className="flex items-center gap-2.5">
             <div className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20">
               <Receipt className="size-4" />
             </div>
-            <h2 className="text-sm font-bold text-foreground tracking-tight">{advisedMode ? "Doctor-Advised Medicine Invoice" : "Unsaved Invoice"}</h2>
+            <h2 className="text-sm font-bold text-foreground tracking-tight">{consultMode ? `Clinical Consultation — ${initialPet?.petName || "Patient"}` : advisedMode ? "Doctor-Advised Medicine Invoice" : "Unsaved Invoice"}</h2>
           </div>
+          )}
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">
-              F9: Save • F10: Save &amp; Print
-            </span>
+            {/* Same two steps as the billing screen's header, so both directions look alike */}
+            {onProceed && (
+              <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
+                <span aria-current="step" className="flex items-center gap-1.5 rounded-md bg-card px-3 py-1.5 text-xs font-semibold text-foreground shadow-xs">
+                  <Stethoscope className="size-3.5" /> 1. Doctor Rx &amp; Diagnosis
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSave(false)}
+                  disabled={saving}
+                  className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-card hover:text-foreground disabled:opacity-50"
+                >
+                  <Receipt className="size-3.5" /> 2. Billing &amp; Settlement (₹{totals.grandTotal.toLocaleString("en-IN")}) <ArrowRight className="size-3.5" />
+                </button>
+              </div>
+            )}
+            {!onProceed && (
+              <span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">
+                F9: Save • F10: Save &amp; Print
+              </span>
+            )}
             <button
               onClick={onClose}
               aria-label="Close"
@@ -1170,9 +1459,48 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
         {/* Form Content */}
         <div className={cn("space-y-3 overflow-y-auto", advisedMode
           // compact density: tighter panels, gaps and control heights so more fits in one view
-          ? "p-2 space-y-1.5 max-h-[92vh] [&_fieldset]:p-2 [&_fieldset]:space-y-1.5 [&_fieldset_.space-y-1]:space-y-0.5 [&_fieldset_.space-y-1\\.5]:space-y-1 [&_.gap-3]:gap-2 [&_.gap-2]:gap-1.5 [&_legend]:text-[10px] [&_legend]:leading-none [&_label]:text-[11px] [&_input:not([type=checkbox]):not([type=radio])]:h-7 [&_button[role=combobox]]:h-7 [&_.h-8]:h-7"
+          ? "p-2 space-y-1.5 min-h-0 flex-1 [&_fieldset]:p-2 [&_fieldset]:space-y-1.5 [&_fieldset_.space-y-1]:space-y-0.5 [&_fieldset_.space-y-1\\.5]:space-y-1 [&_.gap-3]:gap-2 [&_.gap-2]:gap-1.5 [&_legend]:text-[10px] [&_legend]:leading-none [&_label]:text-[11px] [&_input:not([type=checkbox]):not([type=radio])]:h-7 [&_button[role=combobox]]:h-7 [&_.h-8]:h-7"
           : "p-5 max-h-[82vh]")}>
+          {consultMode && headerSlot}
+          {consultMode && (
+            <fieldset className="rounded-xl border border-border bg-card/60 !px-3 !py-1.5">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-[10px] font-medium text-muted-foreground">Patient</span>
+                  <span className="text-sm font-bold text-foreground">{initialPet?.petName || "—"}</span>
+                  <span className="font-mono text-xs font-bold text-primary">{initialPet?.petId || ""}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Weight className="size-3 text-primary" />
+                  <span className="text-[10px] font-medium text-muted-foreground">Weight</span>
+                  <Input type="number" step="0.1" min="0" value={vWeight} onChange={(e) => setVWeight(e.target.value)} placeholder="—" className="h-7 w-20 bg-background px-2 font-mono text-xs font-bold" />
+                  <button type="button" onClick={() => setVWeightUnit((u) => (u === "kg" ? "lb" : "kg"))} className="h-7 rounded border border-border bg-card px-1.5 text-[10px] font-bold hover:bg-muted" title="Toggle unit (kg / lb)">{vWeightUnit}</button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Thermometer className="size-3 text-primary" />
+                  <span className="text-[10px] font-medium text-muted-foreground">Temperature</span>
+                  <Input type="number" step="0.1" min="0" value={vTemp} onChange={(e) => setVTemp(e.target.value)} placeholder="—" className="h-7 w-20 bg-background px-2 font-mono text-xs font-bold" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = vTempUnit === "°C" ? "°F" : "°C";
+                      setVTempUnit(next);
+                      const n = Number(vTemp);
+                      if (vTemp !== "" && Number.isFinite(n)) setVTemp(String(Math.round((next === "°F" ? (n * 9) / 5 + 32 : ((n - 32) * 5) / 9) * 10) / 10));
+                    }}
+                    className="h-7 rounded border border-border bg-card px-1.5 text-[10px] font-bold hover:bg-muted"
+                    title="Toggle unit (°C / °F)"
+                  >{vTempUnit}</button>
+                </div>
+                <div className="ml-auto flex items-center gap-1.5">
+                  <span className="text-[10px] font-medium text-muted-foreground">Date</span>
+                  <Input type="date" value={docDate} onChange={(e) => setDocDate(e.target.value)} className="h-7 w-36 bg-background px-2 font-mono text-xs font-bold" />
+                </div>
+              </div>
+            </fieldset>
+          )}
           {/* ── 1. GROUPBOX: Invoice Information (Matching Image 4) ── */}
+          {!consultMode && (
           <fieldset className="rounded-xl border border-border bg-card/60 p-3.5 space-y-3 relative">
             <legend className="px-2 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               Invoice information
@@ -1209,7 +1537,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
               {(advisedMode || byReception) && (
                 <div className="space-y-1">
                   <Label className="text-xs font-medium text-foreground">
-                    Prescribed by (doctor contacted) {advisedMode ? <span className="text-rose-500">*</span> : <span className="text-muted-foreground">(optional)</span>}
+                    {consultMode ? "Attending vet" : "Prescribed by (doctor contacted)"} {advisedMode ? <span className="text-rose-500">*</span> : <span className="text-muted-foreground">(optional)</span>}
                   </Label>
                   <Select value={advisedDoctor} onValueChange={setAdvisedDoctor}>
                     <SelectTrigger className="h-8 text-xs bg-background" aria-label="Doctor contacted">
@@ -1500,6 +1828,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
               </div>
             </div>
           </fieldset>
+          )}
 
           {advisedMode && (
             <fieldset className="rounded-xl border border-border bg-card/60 p-3.5 space-y-3 relative">
@@ -1574,6 +1903,50 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                   )}
                 </div>
               </div>
+              {consultMode && (
+                <div className="space-y-1">
+                  <Label className="text-xs font-medium">Previous history</Label>
+                  <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Input
+                      value={prevHistory}
+                      onChange={(e) => setPrevHistory(e.target.value)}
+                      onFocus={() => setHistOpen(true)}
+                      onBlur={() => setTimeout(() => setHistOpen(false), 120)}
+                      placeholder={pastVisits.length ? "Click to pick from earlier visits, or type…" : "Previous medical history…"}
+                      className="h-8 bg-background text-xs"
+                    />
+                    {histOpen && pastVisits.length > 0 && (
+                      <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-48 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
+                        {pastVisits.map((v: any) => (
+                          <button
+                            key={v.visitId || v._id}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setPrevHistory(histText(v));
+                              setHistOpen(false);
+                            }}
+                            className="block w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"
+                          >
+                            {histText(v)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowVisitHistory(true)}
+                      className="h-8 shrink-0 gap-1.5 border-blue-500/40 bg-blue-50/60 text-xs font-bold text-blue-700 hover:bg-blue-100"
+                    >
+                      <Clock className="size-3.5" /> Previous visit history ({pastVisits.length})
+                    </Button>
+                  </div>
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label className="text-xs font-medium">Consultation Fee (select one or more)</Label>
                 <div className="flex flex-wrap gap-2 items-center">
@@ -1635,11 +2008,11 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                       <button type="button" aria-label={`Remove ${l.itemName}`} onClick={() => removeLineById(l.id)}>×</button>
                     </span>
                   ))}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="inline-flex items-center gap-2">
                   <Input className="h-8 w-56" placeholder="Other fee name (e.g. Dressing)" value={customFeeName} onChange={(e) => setCustomFeeName(e.target.value)} />
                   <Input type="number" min={0} className="h-8 w-28 font-mono" placeholder="₹ amount" value={customFeeAmt || ""} onChange={(e) => setCustomFeeAmt(Math.max(0, Number(e.target.value) || 0))} />
                   <Button type="button" size="sm" variant="outline" onClick={addCustomFee}>+ Add</Button>
+                </span>
                 </div>
                 {isManualFeeActive && (
                   <p className="text-[10px] text-amber-600 font-medium">
@@ -1737,6 +2110,12 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                     </SelectContent>
                   </Select>
 
+                  {consultMode && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => openRx("IMMEDIATE_MED")} className="h-7 text-xs gap-1 border-emerald-500/40 text-emerald-700">
+                      <Pill className="size-3.5" />
+                      Rx Items{Object.values(rx).some((a) => a.length) && ` (${Object.values(rx).reduce((n, a) => n + a.length, 0)})`}
+                    </Button>
+                  )}
                   <Button type="button" size="sm" variant="outline" onClick={() => setLabOpen(true)} className="h-7 text-xs gap-1">
                     <FlaskConical className="size-3.5 text-purple-600" />
                     Lab Tests{orderedTests.length > 0 && ` (${orderedTests.length})`}
@@ -1805,6 +2184,23 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                 </div>
               </div>
             </div>
+
+            {consultMode && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Add Rx</span>
+                {rxTabs.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => openRx(t.key)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold transition-colors hover:border-primary hover:bg-muted"
+                  >
+                    {t.label}
+                    {rx[t.key].length > 0 && <span className="rounded-full bg-primary/10 px-1.5 text-[10px] font-bold text-primary">{rx[t.key].length}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Input Row: Serial No (yellow auto-generated), Item Name with [+] button, UoM, Qty, Sale Price, Discount, Amount, Add [+] */}
             <div className="grid grid-cols-12 gap-2 items-end">
@@ -2173,6 +2569,21 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                     </tr>
                   ))
                 )}
+                {/* Prescribed (home) medicines from an outside pharmacy: listed for the prescription, never billed */}
+                {consultMode && rx.PRESCRIBED_MED.filter((i) => !i.itemCode).map((i) => (
+                  <tr key={i.id} className="bg-muted/20">
+                    <td className="px-3 py-2 text-center text-muted-foreground">℞</td>
+                    <td className="px-3 py-2">
+                      <div className="font-semibold text-foreground">{i.name}</div>
+                      <div className="text-[11px] text-muted-foreground">{buildPrescriptionDirection(i)}</div>
+                    </td>
+                    <td className="px-3 py-2 text-center text-[10px] text-muted-foreground">Prescribed</td>
+                    <td className="px-3 py-2 text-center font-semibold">{i.quantity}</td>
+                    <td className="px-3 py-2 text-center text-muted-foreground">{i.unit}</td>
+                    <td colSpan={3} className="px-3 py-2 text-center text-[11px] text-muted-foreground">Outside pharmacy · not billed</td>
+                    <td />
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -2234,7 +2645,7 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
               </div>
 
               {/* Groupbox: Payment Details with Partial Payment Capabilities */}
-              <fieldset className="rounded-xl border border-border bg-card/60 p-3 space-y-2.5">
+              <fieldset className={cn(onProceed && "hidden", "rounded-xl border border-border bg-card/60 p-3 space-y-2.5")}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <legend className="px-2 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                     Payment status
@@ -2539,7 +2950,19 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
               </div>
 
               {/* Action Buttons: [ 🖨️ Save and Print ] and [ 💾 Save ] */}
-              <div className="flex items-center gap-2">
+              <div id="bill-settlement" className="flex items-center gap-2">
+                {onProceed ? (
+                  <Button
+                    type="button"
+                    onClick={() => void handleSave(false)}
+                    disabled={saving}
+                    className="flex-1 h-9 bg-[#1976d2] dark:bg-primary hover:bg-[#1565c0] text-white text-xs font-bold gap-1.5 shadow-md"
+                  >
+                    <Receipt className="size-4" />
+                    <span>Proceed to Billing &amp; Settlement</span>
+                  </Button>
+                ) : (
+                <>
                 <Button
                   type="button"
                   onClick={() => void handleSave(true)}
@@ -2559,6 +2982,8 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
                   <Save className="size-4" />
                   <span>Save</span>
                 </Button>
+                </>
+                )}
               </div>
             </div>
           </div>
@@ -2604,5 +3029,6 @@ export function NewSalesInvoiceModal({ open, onClose, onInvoiceCreated, initialP
         />
       </DialogContent>
     </Dialog>
+    </>
   );
 }

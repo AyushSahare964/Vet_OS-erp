@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import type { Pet, Section } from "@/data/doctor/types";
-import { buildRealHistoryRecords, buildRealGraphData } from "@/lib/doctor/realPatientAdapter";
+import { buildRealHistoryRecords, buildRealGraphData, purchaseBills } from "@/lib/doctor/realPatientAdapter";
 import { SECTION_ICON } from "../shared/sectionIcons";
+import { PrescriptionPrintView } from "@/components/erp/clinical/PrescriptionPrintView";
 import { InvoicePrintView } from "@/components/erp/clinical/InvoicePrintView";
 import { BigView } from "./BigView";
 import type { ChartSelection } from "./ChartCard";
@@ -30,11 +31,30 @@ export function HistoryPage({ pet, section, p360 }: { pet: Pet; section: Section
   const [selections, setSelections] = useState<Record<string, ChartSelection>>({});
   const [bigKey, setBigKey] = useState<string | null>(null);
   const [bill, setBill] = useState<string | null>(null);
+  const [rx, setRx] = useState<string | null>(null);
+
+  // Raw visit behind the clicked record, with pet/owner details filled in for the prescription sheet
+  const rxVisit = useMemo(() => {
+    if (!rx) return null;
+    const visits = Array.isArray(p360?.visits) ? p360.visits : [];
+    const norm = (s: any) => String(s || "").trim().toLowerCase();
+    const found = visits.find((v: any) => norm(v.invoiceNo) === norm(rx) || norm(v.visitId) === norm(rx));
+    if (!found) return null;
+    return {
+      petName: p360?.pet?.name || pet.name,
+      petId: p360?.pet?.petId || pet.id,
+      species: p360?.pet?.species || "Canine",
+      breed: p360?.pet?.breed || pet.breed,
+      ownerName: p360?.owner?.name || pet.owner,
+      ownerPhone: p360?.owner?.phone || pet.phone,
+      ...found,
+    };
+  }, [rx, p360, pet]);
 
   // Resolves the real clinical visit for the clicked bill to render the actual examination InvoicePrintView
   const selectedVisit = useMemo(() => {
     if (!bill) return null;
-    const visits = Array.isArray(p360?.visits) ? p360.visits : [];
+    const visits = purchaseBills(p360);
     const norm = (s: any) => String(s || "").trim().toLowerCase();
     const found = visits.find(
       (v: any) => norm(v.invoiceNo) === norm(bill) || norm(v.visitId) === norm(bill)
@@ -170,7 +190,7 @@ export function HistoryPage({ pet, section, p360 }: { pet: Pet; section: Section
       <div className="d-body">
         <div className="d-records">
           {page.records.map((r, i) => (
-            <RecordCard key={i} record={r} onViewBill={setBill} />
+            <RecordCard key={i} record={r} onViewBill={setBill} onViewRx={setRx} />
           ))}
         </div>
         <GraphPanel
@@ -191,6 +211,7 @@ export function HistoryPage({ pet, section, p360 }: { pet: Pet; section: Section
           onClose={() => setBigKey(null)}
         />
       )}
+      {rxVisit && <PrescriptionPrintView visit={rxVisit} open onClose={() => setRx(null)} />}
       {bill && selectedVisit && (
         <InvoicePrintView
           visit={selectedVisit}

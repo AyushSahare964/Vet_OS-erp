@@ -1,8 +1,11 @@
-import React, { useState } from "react";
+import React, { createContext, useContext, useState } from "react";
 import { ChevronDown, ChevronUp, Check, Loader2, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+
+/** True inside the one-page consultation view: section cards render tight, one-line headers. */
+export const CompactContext = createContext(false);
 
 export type SaveStatus = "idle" | "saving" | "saved" | "error";
 
@@ -41,6 +44,7 @@ export function SectionCard({
   isLocked = false,
   lockedReason,
 }: SectionCardProps) {
+  const compact = useContext(CompactContext);
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   const formattedSavedTime = React.useMemo(() => {
@@ -55,6 +59,15 @@ export function SectionCard({
   }, [lastSavedAt]);
 
   const renderStatusBadge = () => {
+    if (compact) {
+      const [txt, cls] =
+        status === "saving" ? ["Saving…", "text-blue-600"]
+        : status === "error" ? ["Save failed", "text-destructive"]
+        : isDirty ? ["● Unsaved", "text-amber-600"]
+        : formattedSavedTime || status === "saved" ? [`✓ ${formattedSavedTime || "Saved"}`, "text-emerald-600"]
+        : ["Not saved", "text-muted-foreground"];
+      return <span className={cn("text-[10px] font-semibold whitespace-nowrap", cls)}>{txt}</span>;
+    }
     if (status === "saving") {
       return (
         <Badge variant="outline" className="h-6 gap-1 bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800 text-[10px] font-semibold animate-pulse">
@@ -99,26 +112,27 @@ export function SectionCard({
       id={id}
       className={cn(
         "rounded-xl border border-border bg-card shadow-2xs transition-all",
+        compact && "rounded-lg shadow-none",
         isDirty && "border-amber-300/80 dark:border-amber-700/60 shadow-xs",
         className
       )}
     >
       {/* Card Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-border/70 bg-muted/20 rounded-t-xl">
+      <div className={cn("flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-border/70 bg-muted/20 rounded-t-xl", compact && "px-2.5 py-1.5 gap-1 ")}>
         <div className="flex items-center gap-2 min-w-0">
           {icon && <span className="text-primary shrink-0">{icon}</span>}
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-2 truncate">
               <span>{title}</span>
             </h3>
-            {subtitle && (
+            {subtitle && !compact && (
               <p className="text-[11px] text-muted-foreground line-clamp-1">{subtitle}</p>
             )}
           </div>
         </div>
 
         {/* Action Controls & Status Chip */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
           {onSave && renderStatusBadge()}
 
           {onSave && !isLocked && (
@@ -130,6 +144,7 @@ export function SectionCard({
               onClick={() => onSave()}
               className={cn(
                 "h-7 text-xs font-bold gap-1 transition-all",
+                compact && "h-6 px-2 text-[11px]",
                 isDirty
                   ? "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90"
                   : "text-muted-foreground border-border hover:bg-muted/40"
@@ -140,11 +155,11 @@ export function SectionCard({
               ) : (
                 <Check className="size-3" />
               )}
-              <span>{saveLabel}</span>
+              <span>{compact ? "Save" : saveLabel}</span>
             </Button>
           )}
 
-          {collapsible && (
+          {collapsible && !compact && (
             <button
               type="button"
               onClick={() => setExpanded(!expanded)}
@@ -166,7 +181,7 @@ export function SectionCard({
       )}
 
       {/* Card Body */}
-      {expanded && <div className="p-4 space-y-3">{children}</div>}
+      {expanded && <div className={compact ? "p-2 space-y-2" : "p-4 space-y-3"}>{children}</div>}
     </div>
   );
 }

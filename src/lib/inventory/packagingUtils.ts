@@ -317,6 +317,56 @@ export function resolveUnitPrice(
   return Math.round(price * 100) / 100;
 }
 
+// ─── Selling-unit pricing (shared by the Sales Invoice row and its prescription pop-up) ───
+
+export interface PricedItem {
+  packagingHierarchy?: PackagingHierarchy | undefined;
+  unit?: string | undefined;
+  salesUom?: string | undefined;
+  name?: string | undefined;
+  genericName?: string | undefined;
+  description?: string | undefined;
+  defaultSalePrice?: number | undefined;
+  mrp?: number | undefined;
+}
+
+/**
+ * The units an inventory item really sells in: its saved packaging chain, else the pack size written in its
+ * name, e.g. "relaxzyme (1*10)" = 1 strip of 10 tablets, else just its own unit. Nothing is invented.
+ */
+export function hierarchyOf(it: PricedItem): PackagingHierarchy {
+  if (it.packagingHierarchy) return it.packagingHierarchy;
+  const unit = it.unit || it.salesUom || "PCS";
+  const pack = /\((\d+)\s*[*xX×]\s*(\d+)\)/.exec(`${it.genericName ?? ""} ${it.name} ${it.description ?? ""}`);
+  if (pack && /^(tablet|capsule)$/i.test(unit)) {
+    const strips = Number(pack[1]);
+    const perStrip = Number(pack[2]);
+    if (perStrip > 1) {
+      return strips > 1
+        ? {
+            baseUnit: unit, purchaseUnit: "Box", baseUnitsPerPurchase: strips * perStrip, hasIntermediateUnit: true,
+            intermediateUnit: "Strip", intermediateUnitsPerPurchase: strips, baseUnitsPerIntermediate: perStrip,
+          }
+        : { baseUnit: unit, purchaseUnit: "Strip", baseUnitsPerPurchase: perStrip, hasIntermediateUnit: false };
+    }
+  }
+  return { baseUnit: unit, purchaseUnit: unit, baseUnitsPerPurchase: 1, hasIntermediateUnit: false };
+}
+
+/** Largest first: Box / Strip / Tablet. */
+export const unitsOf = (h: PackagingHierarchy): string[] => [...new Set(getAvailableUnits(h))].reverse();
+
+export const sellingUnitOf = (it: PricedItem, h: PackagingHierarchy): string =>
+  it.salesUom && unitsOf(h).includes(it.salesUom) ? it.salesUom : h.baseUnit;
+
+/**
+ * The saved sale price (or MRP) is for one PURCHASE unit of the inventory item (e.g. ₹130 per Strip).
+ * Every other unit is derived from it: ₹13 per Tablet, ₹1,300 per Box of 10 strips.
+ */
+export function priceForUnit(it: PricedItem, unit: string, h: PackagingHierarchy): number {
+  return resolveUnitPrice(it.defaultSalePrice || it.mrp || 0, unit, h);
+}
+
 // ─── Prescription Quantity Calculator ─────────────────────────────────────────
 
 /**

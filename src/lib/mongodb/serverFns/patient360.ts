@@ -174,6 +174,14 @@ export const getPatient360Fn = createServerFn({ method: "GET" })
           .sort({ date: -1, createdAt: -1 })
           .limit(500)
           .lean(),
+      // Over-the-counter purchases by this pet's owner (billed without a pet), shown under Purchase only
+      counterSales: () =>
+        pet._id && pet.ownerId
+          ? ClinicalVisit.find({ ownerId: pet.ownerId, petId: { $regex: /^(OTC-WALKIN|RETAIL-CLIENT)$/i } })
+              .sort({ date: -1, createdAt: -1 })
+              .limit(200)
+              .lean()
+          : Promise.resolve([]),
       appointments: async () => {
         const owner = (await Owner.findOne({ ownerId: pet.ownerId }).select("phone").lean()) as any;
         const rows = await ErpRow.find({

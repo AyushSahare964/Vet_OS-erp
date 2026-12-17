@@ -565,3 +565,38 @@
     transform: none;
   }
 }
+
+/* One-page consultation view: denser forms so all ten steps fit without bulk (see PrescriptionWorkflow `compact`) */
+.rx-compact .p-4,
+.rx-compact .p-3 { padding: 0.5rem; }
+.rx-compact .space-y-6 > :not(:last-child),
+.rx-compact .space-y-4 > :not(:last-child),
+.rx-compact .space-y-3 > :not(:last-child) { margin-block-start: 0; margin-block-end: 0.4rem; }
+.rx-compact .space-y-2 > :not(:last-child),
+.rx-compact .space-y-2\.5 > :not(:last-child) { margin-block-start: 0; margin-block-end: 0.3rem; }
+.rx-compact input:not([type="checkbox"]):not([type="radio"]),
+.rx-compact [role="combobox"] { height: 1.75rem; font-size: 0.75rem; }
+.rx-compact label { margin-bottom: 0.1rem; font-size: 0.6rem; }
+.rx-compact textarea { min-height: 2.75rem; font-size: 0.75rem; }
+
+/* One-page view, laid out like the invoice form: patient strip, write row, fee/follow-up/lab row, then Particulars. */
+.rx-form { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0.5rem; align-content: start; }
+.rx-form #sec-treatment { display: contents; }
+.rx-form #sec-treatment > :first-child { display: none; }
+.rx-form #sec-vitals       { grid-column: 1 / -1; grid-row: 1; }
+.rx-form #sec-history      { grid-column: 1 / span 4; grid-row: 2; }
+.rx-form #sec-symptoms     { grid-column: 5 / span 4; grid-row: 2; }
+.rx-form #sec-findings     { grid-column: 9 / span 4; grid-row: 2; }
+.rx-form #sec-fee          { grid-column: 1 / span 6; grid-row: 3; }
+.rx-form #sec-followup     { grid-column: 7 / span 3; grid-row: 3; }
+.rx-form #sec-laboratory   { grid-column: 10 / span 3; grid-row: 3; }
+.rx-form .rx-cats          { grid-column: 1 / -1; grid-row: 4; }
+.rx-form #sec-immediate-med, .rx-form #sec-prescribed-med, .rx-form #sec-injectables, .rx-form #sec-consumables,
+.rx-form #sec-animal-food, .rx-form #sec-prescribed-food, .rx-form #sec-accessories { grid-column: 1 / -1; grid-row: 5; }
+.rx-form[data-tab]:not([data-tab="immediate"]) #sec-immediate-med,
+.rx-form[data-tab]:not([data-tab="prescribed"]) #sec-prescribed-med,
+.rx-form[data-tab]:not([data-tab="injectable"]) #sec-injectables,
+.rx-form[data-tab]:not([data-tab="consumable"]) #sec-consumables,
+.rx-form[data-tab]:not([data-tab="food"]) #sec-animal-food,
+.rx-form[data-tab]:not([data-tab="diet"]) #sec-prescribed-food,
+.rx-form[data-tab]:not([data-tab="accessory"]) #sec-accessories { display: none; }

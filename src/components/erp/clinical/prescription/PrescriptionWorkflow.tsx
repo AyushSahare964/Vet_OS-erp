@@ -38,7 +38,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-import { SectionCard, type SaveStatus } from "./SectionCard";
+import { SectionCard, CompactContext, type SaveStatus } from "./SectionCard";
 import { SectionJumpBar, type SectionJumpItem } from "./SectionJumpBar";
 import { InventoryItemSection, type InventoryItemLine } from "./InventoryItemSection";
 import { ConsultationFeeSection } from "./ConsultationFeeSection";
@@ -81,6 +81,10 @@ export interface PrescriptionWorkflowProps {
   onVisitDateChange?: (date: string) => void;
   /** Receptionist "Doctor-Advised Medicine": no treatment (immediate medication) and no injection sections. */
   advisedMode?: boolean;
+  /** One-page view: the 10 steps sit side by side in 3 columns that scroll on their own, summary on the right. */
+  compact?: boolean;
+  /** One-page view: rendered at the left of the date / sign / preview toolbar (the attending-vet picker). */
+  headerSlot?: React.ReactNode;
 }
 
 const CLINICAL_FINDINGS_OPTIONS = [
@@ -215,7 +219,12 @@ export function PrescriptionWorkflow({
   visitDate,
   onVisitDateChange,
   advisedMode = false,
+  compact = false,
+  headerSlot,
 }: PrescriptionWorkflowProps) {
+  // One-page view: which item category (medicine, injectable, food…) the entry area shows
+  const [itemTab, setItemTab] = useState<string>(advisedMode ? "prescribed" : "immediate");
+  // Column wrappers: invisible (display: contents) in the normal layout, real scrolling columns in the one-page view
   const initialRx: IPrescriptionData = prescriptionData || visit?.prescriptionData || {};
 
   // Patient details (Read-only reception identity data)
@@ -1571,10 +1580,11 @@ export function PrescriptionWorkflow({
   };
 
   return (
-    <div className="space-y-6 pb-6">
+    <CompactContext.Provider value={compact}>
+    <div className={cn(compact ? "rx-compact flex flex-col gap-2 flex-1 min-h-0" : "space-y-6 pb-6")}>
       {/* ── Top Header Bar ────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/80">
-        <div>
+      <div className={cn("flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/80", compact && "pb-1")}>
+        <div className={cn(compact && "hidden")}>
           <h2 className="text-lg font-extrabold text-foreground flex items-center gap-2">
             <Stethoscope className="size-5 text-primary" />
             <span>Doctor Rx &amp; Diagnosis</span>
@@ -1583,6 +1593,7 @@ export function PrescriptionWorkflow({
             Prescription authoring &amp; clinical treatment workflow
           </p>
         </div>
+        {compact && headerSlot && <div className="min-w-0 flex-1">{headerSlot}</div>}
         <div className="flex items-center gap-2">
           {/* Editable Consultation Date */}
           <div
@@ -1640,9 +1651,9 @@ export function PrescriptionWorkflow({
       />
 
       {/* ── 2-Column Responsive Workspace: Sections + Sticky Live Summary ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Columns: Structured Prescription Sections */}
-        <div className="lg:col-span-2 space-y-6">
+      <div className={cn(compact ? "grid grid-cols-[1fr_280px] gap-2 flex-1 min-h-0" : "grid grid-cols-1 lg:grid-cols-3 gap-6")}>
+        {/* Left 2 Columns: Structured Prescription Sections (3 scrolling columns in the one-page view) */}
+        <div data-tab={itemTab} className={cn(compact ? "rx-form min-h-0 overflow-y-auto pr-1" : "lg:col-span-2 flex flex-col gap-6")}>
           {/* 1. Patient Details & Doctor-Editable Vitals (Supports manual entry if not taken from receptionist) */}
           <div id="sec-vitals" className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1789,7 +1800,6 @@ export function PrescriptionWorkflow({
               </div>
             </div>
           </div>
-
           {/* 2. Previous History (§8, Phase 5) */}
           <SectionCard
             id="sec-history"
@@ -1872,7 +1882,6 @@ export function PrescriptionWorkflow({
               )}
             </div>
           </SectionCard>
-
           {/* 3. Symptoms (§8, Phase 5) — Starts completely blank */}
           <SectionCard
             id="sec-symptoms"
@@ -2093,7 +2102,6 @@ export function PrescriptionWorkflow({
               </div>
             </div>
           </SectionCard>
-
           {/* 4. Clinical Findings (§8, Phase 5) */}
           <SectionCard
             id="sec-findings"
@@ -2231,8 +2239,38 @@ export function PrescriptionWorkflow({
               )}
             </div>
           </SectionCard>
-
-          {/* 5. Clinical Treatment Card (§9, Phase 6) */}
+          {compact && (
+            <div className="rx-cats flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Particulars</span>
+              {(
+                [
+                  ["immediate", "Medicines & Rx (now)", immediateMedicines.length],
+                  ["prescribed", "Prescribed (home)", prescribedMedicines.length],
+                  ["injectable", "Injections", injectables.length],
+                  ["consumable", "Consumables", consumables.length],
+                  ["food", "Animal food", animalFood.length],
+                  ["diet", "Rx diet", prescribedFood.length],
+                  ["accessory", "Accessories", accessories.length],
+                ] as [string, string, number][]
+              )
+                .filter(([k]) => !advisedMode || !["immediate", "injectable", "consumable"].includes(k))
+                .map(([k, label, n]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setItemTab(k)}
+                    className={cn(
+                      "rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                      itemTab === k ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted"
+                    )}
+                  >
+                    {label}
+                    {n > 0 && <span className="ml-1.5 rounded-full bg-background/25 px-1.5 text-[10px]">{n}</span>}
+                  </button>
+                ))}
+            </div>
+          )}
+          {/* 5. Clinical Treatment Card */}
           <div id="sec-treatment" className="space-y-4">
             <div className="flex items-center gap-2 pt-2 border-t border-border">
               <Pill className="size-5 text-primary" />
@@ -2267,7 +2305,6 @@ export function PrescriptionWorkflow({
               allowCustomAdd={false}
               isLocked={isSettled}
             />}
-
             {/* Subsection B: Prescribed Medicine */}
             <InventoryItemSection
               id="sec-prescribed-med"
@@ -2290,7 +2327,6 @@ export function PrescriptionWorkflow({
               showPrice={false}
               isLocked={isSettled}
             />
-
             {/* Subsection C: Injectables (not in advised mode) */}
             {!advisedMode && <InventoryItemSection
               id="sec-injectables"
@@ -2312,7 +2348,6 @@ export function PrescriptionWorkflow({
               allowCustomAdd={false}
               isLocked={isSettled}
             />}
-
             {/* Subsection D: Consumables (gloves, syringes, IV sets...) used on the patient and billed from inventory */}
             {!advisedMode && <InventoryItemSection
               id="sec-consumables"
@@ -2349,8 +2384,7 @@ export function PrescriptionWorkflow({
             isDirty={isFeeDirty}
             isLocked={isSettled}
           />
-
-          {/* 6. Clinical Follow-up & Reminders */}
+          {/* 6b. Clinical Follow-up & Reminders */}
           <FollowUpSection
             id="sec-followup"
             visitDate={rawDate}
@@ -2362,7 +2396,6 @@ export function PrescriptionWorkflow({
             isDirty={isFollowUpDirty}
             isLocked={isSettled}
           />
-
           {/* 7. Dedicated Laboratory & Diagnostics Orders */}
           <LaboratoryOrderSection
             id="sec-laboratory"
@@ -2376,7 +2409,6 @@ export function PrescriptionWorkflow({
             isLocked={isSettled}
             patientSpecies={petDetails?.species || visit?.species}
           />
-
           {/* 8. Animal Food */}
           <InventoryItemSection
             id="sec-animal-food"
@@ -2396,7 +2428,6 @@ export function PrescriptionWorkflow({
             showDiscount={true}
             isLocked={isSettled}
           />
-
           {/* 9. Prescribed Food (§10, Phase 7) */}
           <InventoryItemSection
             id="sec-prescribed-food"
@@ -2417,7 +2448,6 @@ export function PrescriptionWorkflow({
             showDiscount={true}
             isLocked={isSettled}
           />
-
           {/* 10. Accessories (§10, Phase 7) */}
           <InventoryItemSection
             id="sec-accessories"
@@ -2440,7 +2470,7 @@ export function PrescriptionWorkflow({
         </div>
 
         {/* Right Column: Live Prescribed Items Summary — sticky, self-contained scroll */}
-        <div className="self-start sticky top-0">
+        <div className={cn(compact ? "min-h-0 overflow-y-auto" : "self-start sticky top-0")}>
           <LivePrescriptionSummaryPanel
             consultationFee={consultationFee}
             consultationPreset={consultationFeePreset}
@@ -2467,5 +2497,6 @@ export function PrescriptionWorkflow({
         </div>
       </div>
     </div>
+    </CompactContext.Provider>
   );
 }

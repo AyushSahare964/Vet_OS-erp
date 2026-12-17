@@ -1,4 +1,4 @@
-import { getHospitalSignature, getSignatureForDoctor, doctorKey } from "@/lib/erp/hospitalSignature";
+import { getHospitalSignature, getSignatureForDoctor, doctorKey, setDoctorSignatures } from "@/lib/erp/hospitalSignature";
 import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -24,7 +24,8 @@ import {
   BellRing,
   Send,
 } from "lucide-react";
-import { loadDoctorSignature } from "@/components/erp/documentation/SignatureCapture";
+import { loadDoctorSignature, saveDoctorSignature, SignatureCapture } from "@/components/erp/documentation/SignatureCapture";
+import { setDoctorSignatureFn, listDoctorSignaturesFn } from "@/lib/mongodb/serverFns/doctorSignatures";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -33,7 +34,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import { cn, STEP_DIALOG } from "@/lib/utils";
 import { useErp } from "@/lib/erp/store";
 import { useClinicBranding } from "@/lib/erp/useClinicBranding";
 import { getItemsFn } from "@/lib/mongodb/serverFns/inventory";
@@ -43,6 +44,7 @@ import { PrescriptionWorkflow } from "./prescription/PrescriptionWorkflow";
 import { SectionJumpBar, DEFAULT_RX_JUMP_SECTIONS, type SectionJumpItem } from "./prescription/SectionJumpBar";
 import type { IPrescriptionData } from "@/lib/mongodb/models/ClinicalVisit";
 import { PrescriptionPrintView } from "./PrescriptionPrintView";
+import { NewSalesInvoiceModal } from "@/components/erp/billing/NewSalesInvoiceModal";
 import { InvoicePrintView } from "./InvoicePrintView";
 import { printOrSaveDocumentAsPdf } from "@/lib/utils/pdfExport";
 import { getPetFn } from "@/lib/mongodb/serverFns/crm";
@@ -156,6 +158,12 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
   const [petDetails, setPetDetails] = useState<any>(null);
 
   const [tab, setTab] = useState<"consultation" | "billing" | "completed">("consultation");
+  // One-page view: all 10 consultation steps side by side in scrolling columns (billing stays its own tab).
+  const [onePage, setOnePage] = useState(true);
+  // Set once the form hands its bill to the billing tab; holds what to run after that bill is saved.
+  const [fromForm, setFromForm] = useState<{ afterSave: () => Promise<void> } | null>(null);
+  useEffect(() => setFromForm(null), [visit?.visitId]);
+  const wide = onePage && tab === "consultation";
   const [rxJumpSections, setRxJumpSections] = useState<SectionJumpItem[]>(DEFAULT_RX_JUMP_SECTIONS);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -258,6 +266,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
 
   // Print Dialog States
   const [showRxPrint, setShowRxPrint] = useState(false);
+  const [docSig, setDocSig] = useState<string>(() => loadDoctorSignature() || getSignatureForDoctor(undefined));
   const [showInvoicePrint, setShowInvoicePrint] = useState(false);
   const [finalizedVisit, setFinalizedVisit] = useState<any | null>(null);
   const [paymentSentToReceptionist, setPaymentSentToReceptionist] = useState(false);
@@ -1560,6 +1569,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
       };
 
       const updated = await finalizeVisitAndBillFn({ data: payload });
+      await fromForm?.afterSave();
       setFinalizedVisit(updated);
       setTab("completed");
       toast.success(`Visit finalized! Stock batches updated and accounting journal posted.`);
@@ -1581,11 +1591,108 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
     printOrSaveDocumentAsPdf(elementId, docTitle);
   };
 
+  // One-page view = the advised-invoice form, bound to this visit (same visit id, so saving bills THIS consultation).
+  const onePageVisit = useMemo(
+    () => ({
+      visitId: (activeVisit || visit)?.visitId,
+      petId: visit?.petId,
+      petName: visit?.petName,
+      species: visit?.species,
+      breed: visit?.breed,
+      ownerName: visit?.ownerName,
+      ownerPhone: visit?.ownerPhone,
+      doctorName: activeVisit?.doctorName || visit?.doctorName || activeDoctorName,
+      vitals: (activeVisit || visit)?.vitals,
+      previousHistory: (activeVisit || visit)?.prescriptionData?.previousHistory,
+    }),
+    [activeVisit?.visitId, activeVisit?.doctorName, activeVisit?.vitals, visit?.visitId, visit?.petId, visit?.petName, visit?.species, visit?.breed, visit?.ownerName, visit?.ownerPhone, visit?.doctorName, visit?.vitals, activeDoctorName],
+  );
+
+  const vetRow = (
+    <div className={cn("flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm", wide && "py-1")}>
+              <span className="font-semibold">Attending vet</span>
+              <span className="text-xs text-muted-foreground">signs the prescription and the bill</span>
+              <select
+                value={activeVisit?.doctorName || ""}
+                onChange={(e) => setActiveVisit((v: any) => (v ? { ...v, doctorName: e.target.value } : v))}
+                className="ml-auto h-8 min-w-[220px] rounded-md border border-input bg-background px-2 text-sm"
+                aria-label="Attending vet"
+              >
+                <option value="">Select the attending vet…</option>
+                {activeVisit?.doctorName && !doctorsList.some((d) => d.name === activeVisit.doctorName) && (
+                  <option value={activeVisit.doctorName}>{activeVisit.doctorName}</option>
+                )}
+                {doctorsList.map((d) => (
+                  <option key={d.id} value={d.name}>{d.name}</option>
+                ))}
+              </select>
+            </div>
+  );
+
+  // Top bar of the one-page form: attending vet + digital sign + Rx print preview
+  const consultBar = (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="min-w-0 flex-1">{vetRow}</div>
+      <SignatureCapture
+        label="Digital Sign"
+        hasSignature={!!docSig}
+        current={docSig}
+        doctor={{ name: activeDoctorName || currentUser?.fullName || "" }}
+        onChange={(u) => {
+          saveDoctorSignature(u);
+          setDocSig(u);
+          if (currentUser?.id) {
+            void setDoctorSignatureFn({ data: { userId: currentUser.id, signatureUrl: u } })
+              .then(() => listDoctorSignaturesFn())
+              .then(setDoctorSignatures)
+              .catch(() => {});
+          }
+        }}
+      />
+      <Button variant="outline" size="sm" onClick={() => setShowRxPrint(true)} className="h-8 text-xs font-semibold text-muted-foreground hover:text-foreground">
+        Rx Print Preview
+      </Button>
+    </div>
+  );
+
+  // Only for a visit with nothing billed yet: the form writes the whole bill, so reopening a billed
+  // visit in it would overwrite its items and post the accounts a second time.
+  const billed = (activeVisit || visit) as any;
+  const useBillForm = open && tab === "consultation" && !advisedMode && !billed?.inventoryDeducted && !billed?.items?.length;
+  const proceedFromForm = (bill: any, afterSave: () => Promise<void>) => {
+    const rx = {
+      ...((activeVisit || visit)?.prescriptionData || {}),
+      ...(bill.prescriptionData || {}),
+      ...(bill.vitals?.weight ? { weight: bill.vitals.weight, weightUnit: bill.vitals.weightUnit } : {}),
+      ...(bill.vitals?.temp ? { bodyTemperature: bill.vitals.temp, temperatureUnit: bill.vitals.tempUnit } : {}),
+    } as IPrescriptionData;
+    setLines(bill.items.map((l: any, i: number) => ({ ...l, id: `form-${i}` })));
+    setBillType(bill.billType);
+    setOverallDisc({ value: bill.billDiscount || 0, type: "fixed" });
+    setDiagnosis(bill.diagnosis || "");
+    setClinicalNotes(bill.clinicalNotes || "");
+    if (bill.date) setVisitDate(bill.date);
+    setPrescriptionData(rx);
+    setActiveVisit((v: any) => ({ ...(v || visit), doctorName: bill.doctorName, vitals: bill.vitals, prescriptionData: rx }));
+    setFromForm({ afterSave });
+    setTab("billing");
+  };
+
   return (
-    <Dialog open={open} onOpenChange={(val) => !val && onClose()}>
-      <DialogContent className={cn("flex flex-col p-0 overflow-hidden transition-all duration-300 h-[92vh] max-h-[92vh] w-[96vw] max-w-[1480px] rounded-2xl sm:rounded-2xl")}>
+    <>
+        {showRxPrint && (finalizedVisit || activeVisit || visit) && (
+          <PrescriptionPrintView
+            // before billing is completed, preview the saved draft of the consultation
+            visit={finalizedVisit || { ...(activeVisit || visit), date: visitDate || (activeVisit || visit)?.date, doctorName: (activeVisit || visit)?.doctorName || activeDoctorName, prescriptionData: prescriptionData || (activeVisit || visit)?.prescriptionData }}
+            open={showRxPrint}
+            onClose={() => setShowRxPrint(false)}
+          />
+        )}
+
+    <Dialog open={open && !useBillForm} onOpenChange={(val) => !val && onClose()}>
+      <DialogContent className={cn("flex flex-col p-0 overflow-hidden transition-all duration-300 h-[92vh] max-h-[92vh] w-[98vw] rounded-2xl sm:rounded-2xl", wide ? "max-w-[1760px]" : "max-w-[1480px]", fromForm && STEP_DIALOG)} overlayClassName={fromForm ? "!animate-none" : undefined}>
         {/* ── Top Bar Header ────────────────────────────────────────────── */}
-        <div className="border-b border-border bg-card px-6 py-4 flex items-center justify-between">
+        <div className={cn("border-b border-border bg-card px-6 py-4 flex items-center justify-between", wide && "py-2")}>
           <div className="flex items-center gap-3">
             <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground font-bold shadow-xs">
               <Stethoscope className="size-5" />
@@ -1624,6 +1731,19 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
               <span>Previous History ({historyVisits.length})</span>
             </Button>
 
+            {tab === "consultation" && (
+              <Button
+                type="button"
+                variant={onePage ? "default" : "outline"}
+                size="sm"
+                onClick={() => setOnePage((v) => !v)}
+                className="h-8.5 text-xs font-bold"
+                title="Show all consultation steps on one screen"
+              >
+                One-page view: {onePage ? "On" : "Off"}
+              </Button>
+            )}
+
             <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
             <button
               onClick={() => setTab("consultation")}
@@ -1656,7 +1776,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
       </div>
 
         {/* ── Section Jump Bar: Directly below the header with zero space between them ── */}
-        {tab === "consultation" && (
+        {tab === "consultation" && !onePage && (
           <SectionJumpBar
             sections={rxJumpSections.length > 0 ? rxJumpSections : DEFAULT_RX_JUMP_SECTIONS}
             className="border-b border-border bg-card px-6 py-2"
@@ -1664,8 +1784,8 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
         )}
 
         {/* ── Main Scrollable Body ──────────────────────────────────────── */}
-        <div ref={scrollContainerRef} className={cn("flex-1 overflow-y-auto space-y-6", tab === "completed" ? "p-3 sm:p-5 md:p-6" : "p-6")}>
-          <div className={cn("space-y-5", tab !== "consultation" && "hidden")}>
+        <div ref={scrollContainerRef} className={cn(wide ? "flex-1 min-h-0 flex flex-col overflow-hidden p-3" : "flex-1 overflow-y-auto space-y-6", !wide && (tab === "completed" ? "p-3 sm:p-5 md:p-6" : "p-6"))}>
+          <div className={cn(wide ? "flex flex-col gap-3 flex-1 min-h-0" : "space-y-5", tab !== "consultation" && "hidden")}>
             {/* Allergy Safety Alert Banner – static, prominent, no pulse */}
             {Boolean(
               (visit?.allergies && (Array.isArray(visit.allergies) ? visit.allergies.length > 0 : String(visit.allergies).trim().length > 0)) ||
@@ -1704,28 +1824,10 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
               </div>
             )}
 
-            {/* Which vet signs the prescription and the bill (the receptionist is never the vet) */}
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">
-              <span className="font-semibold">Attending vet</span>
-              <span className="text-xs text-muted-foreground">signs the prescription and the bill</span>
-              <select
-                value={activeVisit?.doctorName || ""}
-                onChange={(e) => setActiveVisit((v: any) => (v ? { ...v, doctorName: e.target.value } : v))}
-                className="ml-auto h-8 min-w-[220px] rounded-md border border-input bg-background px-2 text-sm"
-                aria-label="Attending vet"
-              >
-                <option value="">Select the attending vet…</option>
-                {activeVisit?.doctorName && !doctorsList.some((d) => d.name === activeVisit.doctorName) && (
-                  <option value={activeVisit.doctorName}>{activeVisit.doctorName}</option>
-                )}
-                {doctorsList.map((d) => (
-                  <option key={d.id} value={d.name}>{d.name}</option>
-                ))}
-              </select>
-            </div>
+            {!wide && vetRow}
 
             {/* ── Prescription Workflow Module (Sections + Live Summary Panel) ── */}
-            <PrescriptionWorkflow
+            {!fromForm && <PrescriptionWorkflow
               key={activeVisit?.visitId || visit?.visitId}
               visit={activeVisit || visit}
               visitDate={visitDate}
@@ -1745,6 +1847,8 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
               onPrescriptionDataChange={(newRx) => setPrescriptionData(newRx)}
               onBackgroundSyncStateChange={setIsSyncingPrescription}
               advisedMode={advisedMode}
+              compact={wide}
+              headerSlot={wide ? vetRow : undefined}
               onVisitUpdated={(updated) => {
                 setActiveVisit(updated);
                 if (updated.date) setVisitDate(updated.date);
@@ -1769,7 +1873,7 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
               onClonePrevious={handleCloneTreatment}
               onViewHistory={handleViewHistory}
               pastVisits={historyVisits}
-            />
+            />}
           </div>
 
           {tab === "billing" && (
@@ -3286,15 +3390,6 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
         </div>
 
         {/* Prescription Print Modal */}
-        {showRxPrint && (finalizedVisit || activeVisit || visit) && (
-          <PrescriptionPrintView
-            // before billing is completed, preview the saved draft of the consultation
-            visit={finalizedVisit || { ...(activeVisit || visit), date: visitDate || (activeVisit || visit)?.date, doctorName: (activeVisit || visit)?.doctorName || activeDoctorName, prescriptionData: prescriptionData || (activeVisit || visit)?.prescriptionData }}
-            open={showRxPrint}
-            onClose={() => setShowRxPrint(false)}
-          />
-        )}
-
         {/* Invoice Print Modal */}
         {showInvoicePrint && finalizedVisit && (
           <InvoicePrintView
@@ -3531,6 +3626,19 @@ export function VisitWorkspaceModal({ open, onClose, visit, onVisitFinalized, in
         </AnimatePresence>
       </DialogContent>
     </Dialog>
-
+      {(useBillForm || fromForm) && (
+        <NewSalesInvoiceModal
+          open
+          hidden={!useBillForm}
+          onClose={onClose}
+          onProceed={proceedFromForm}
+          advisedMode
+          consultMode
+          headerSlot={consultBar}
+          pastVisits={historyVisits}
+          initialPet={onePageVisit}
+        />
+      )}
+    </>
   );
 }

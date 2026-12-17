@@ -180,6 +180,16 @@ function serviceAppointmentRecords(p360: any, type: string, label: string): Hist
 }
 
 /** Formats real database data into Doctor History Page cards */
+/** Every bill for the Purchase page: the pet's visits plus the owner's over-the-counter sales. */
+export function purchaseBills(p360: any): any[] {
+  const all = [...(p360?.visits || []), ...(p360?.counterSales || [])];
+  const seen = new Set<string>();
+  return all.filter((v: any) => {
+    const k = String(v.invoiceNo || v.visitId || v._id);
+    return !seen.has(k) && seen.add(k);
+  });
+}
+
 export function buildRealHistoryRecords(pet: Pet, section: Section, p360: any): HistoryPageData {
   const visits = Array.isArray(p360?.visits) ? p360.visits : [];
   const vacs = Array.isArray(p360?.vaccinations) ? p360.vaccinations : [];
@@ -214,45 +224,28 @@ export function buildRealHistoryRecords(pet: Pet, section: Section, p360: any): 
         ? v.prescriptionData.injectables
         : [];
 
-      // Unified table rows combining billed items, prescribed medicines, and administered injectables
-      const rows: [string, string, string, string][] = [];
+      // Prescription only (no prices; the bill is one click away via "View bill").
+      // Billed items count as medicines only when they carry dosage instructions (skips consultation fees etc.).
+      const rows: [string, string, string][] = [];
       const seenNames = new Set<string>();
+      const add = (name: string, dose: string, qty: string) => {
+        if (seenNames.has(name.toLowerCase())) return;
+        seenNames.add(name.toLowerCase());
+        rows.push([name, dose || "-", qty || "-"]);
+      };
 
       for (const it of items) {
-        const name = it.name || "Item";
-        seenNames.add(name.toLowerCase());
-        rows.push([
-          name,
-          it.dosageInstructions || "-",
-          `${it.quantity || 1} ${it.unit || ""}`.trim(),
-          rupee(it.lineTotal || 0),
-        ]);
+        if (it.dosageInstructions) add(it.name || "Item", it.dosageInstructions, `${it.quantity || 1} ${it.unit || ""}`.trim());
       }
-
       for (const med of prescribedMeds) {
-        const name = med.name || med.medicineName || "Medicine";
-        if (!seenNames.has(name.toLowerCase())) {
-          seenNames.add(name.toLowerCase());
-          rows.push([
-            name,
-            med.dosage || med.instructions || "-",
-            `${med.quantity || ""} ${med.unit || ""}`.trim() || "-",
-            "Prescribed Rx",
-          ]);
-        }
+        add(med.name || med.medicineName || "Medicine", med.dosage || med.instructions || "", `${med.quantity || ""} ${med.unit || ""}`.trim());
       }
-
       for (const inj of injectables) {
-        const name = inj.name || "Injectable";
-        if (!seenNames.has(name.toLowerCase())) {
-          seenNames.add(name.toLowerCase());
-          rows.push([
-            name,
-            inj.instructions || `${inj.dose || 1} ${inj.doseUnit || "Vial"} · ${inj.route || "SC"}`,
-            `${inj.quantity || 1} Vial`,
-            inj.unitPrice ? rupee(inj.unitPrice) : "Administered",
-          ]);
-        }
+        add(
+          inj.name || "Injectable",
+          inj.instructions || `${inj.dose || 1} ${inj.doseUnit || "Vial"} · ${inj.route || "SC"}`,
+          `${inj.quantity || 1} Vial`,
+        );
       }
 
       // Build follow-up summary if scheduled
@@ -290,7 +283,6 @@ export function buildRealHistoryRecords(pet: Pet, section: Section, p360: any): 
         ["Body Temperature", tempStr, false],
         ["Weight", wt ? `${wt} kg` : "Not recorded", false],
         ["Prescription No", v.prescriptionNo || `RX-${v.visitId}`, false],
-        ["Total Amount", rupee(v.totalAmount || 0), false],
       ];
 
       if (followUpParts.length > 0) {
@@ -306,7 +298,7 @@ export function buildRealHistoryRecords(pet: Pet, section: Section, p360: any): 
         fields,
         table: rows.length > 0
           ? {
-              cols: ["Item / Medicine", "Dosage / Instructions", "Qty", "Amount"],
+              cols: ["Prescribed Medicine", "Dosage / Instructions", "Qty"],
               rows,
             }
           : undefined,
@@ -332,8 +324,9 @@ export function buildRealHistoryRecords(pet: Pet, section: Section, p360: any): 
   }
 
   if (section === "purchase") {
-    const records: HistoryRecord[] = visits
+    const records: HistoryRecord[] = purchaseBills(p360)
       .filter((v: any) => v.invoiceNo || v.totalAmount)
+      .sort((a: any, b: any) => +new Date(b.date || b.createdAt || 0) - +new Date(a.date || a.createdAt || 0))
       .map((v: any) => {
         const vDate = v.date ? new Date(v.date) : new Date(v.createdAt || Date.now());
         const items = Array.isArray(v.items) ? v.items : [];
@@ -343,6 +336,7 @@ export function buildRealHistoryRecords(pet: Pet, section: Section, p360: any): 
           date: vDate,
           title: `Invoice ${v.invoiceNo || v.visitId}`,
           bill: v.invoiceNo,
+          billOnly: true,
           tag: isPaid ? "Paid" : "Pending",
           tone: isPaid ? "ok" : "soon",
           fields: [
@@ -724,7 +718,7 @@ export function buildRealGraphData(pet: Pet, section: Section, p360: any): Graph
 
   // Purchase: money and item count per invoice
   if (section === "purchase") {
-    const bills = visits
+    const bills = purchaseBills(p360)
       .filter((v: any) => v.invoiceNo || v.totalAmount)
       .map((v: any) => ({ v, d: new Date(v.date || v.createdAt || Date.now()) }))
       .sort((x: any, y: any) => x.d.getTime() - y.d.getTime());

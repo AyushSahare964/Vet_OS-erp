@@ -1,4 +1,4 @@
-import { Receipt } from "lucide-react";
+import { Pill, Receipt } from "lucide-react";
 import { fmtDate } from "@/lib/doctor/format";
 import type { HistoryRecord } from "@/lib/doctor/records";
 
@@ -13,15 +13,22 @@ const flagClass = (v: string) =>
 export function RecordCard({
   record: r,
   onViewBill,
+  onViewRx,
 }: {
   record: HistoryRecord;
   onViewBill: (invoiceNo: string) => void;
+  onViewRx: (invoiceNo: string) => void;
 }) {
   return (
     <article className="rec">
       <header>
         <span className="rec-date">{fmtDate(r.date)}</span>
         <h4>{r.title}</h4>
+        {r.bill && !r.billOnly && (
+          <button className="bill-btn" type="button" onClick={() => onViewRx(r.bill!)}>
+            <Pill aria-hidden="true" /> View prescription
+          </button>
+        )}
         {r.bill && (
           <button className="bill-btn" type="button" onClick={() => onViewBill(r.bill!)}>
             <Receipt aria-hidden="true" /> View bill

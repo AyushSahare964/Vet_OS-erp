@@ -22,6 +22,8 @@ export interface HistoryRecord {
   date: Date;
   title: string;
   bill?: string | undefined;
+  /** Show only "View bill" (no prescription), e.g. Purchase page. */
+  billOnly?: boolean | undefined;
   tag: string;
   tone: Tone;
   fields: Field[];
