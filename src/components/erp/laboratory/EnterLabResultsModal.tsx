@@ -142,7 +142,7 @@ export function EnterLabResultsModal({ open, onClose, order, onResultsSaved }: P
   const impressionRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Automatically resolve the referring doctor name from all potential order properties
-  const referringDoctor =
+  const orderDoctor =
     order?.doctor ||
     order?.doctorName ||
     order?.orderingDoctor ||
@@ -150,6 +150,8 @@ export function EnterLabResultsModal({ open, onClose, order, onResultsSaved }: P
     order?.prescribedBy ||
     order?.consultant ||
     "";
+  // Editable copy; saved to order.doctor so the final report shows it
+  const [referringDoctor, setReferringDoctor] = useState(orderDoctor);
 
   // Auto-focus the first observed result input box when the modal opens
   useEffect(() => {
@@ -233,10 +235,11 @@ export function EnterLabResultsModal({ open, onClose, order, onResultsSaved }: P
       setImpression(order.impression || "");
 
       // Automatically default pathologist / sign-off to the referring doctor or saved pathologist
-      setPathologist(order.pathologist || referringDoctor || "");
+      setReferringDoctor(orderDoctor);
+      setPathologist(order.pathologist || orderDoctor || "");
       setOrderPrice(String(order.totalAmount ?? order.price ?? ""));
     }
-  }, [order, referringDoctor]);
+  }, [order, orderDoctor]);
 
   // Handle typing observed result -> automatically computes status / flag based on biological ref interval
   const handleValueChange = (idx: number, newVal: string) => {
@@ -324,7 +327,7 @@ export function EnterLabResultsModal({ open, onClose, order, onResultsSaved }: P
       parameters: params,
       impression,
       pathologist,
-      doctor: referringDoctor,
+      doctor: referringDoctor.trim() || orderDoctor,
       reportedAt,
     };
     if (orderPrice.trim()) {
@@ -602,9 +605,10 @@ export function EnterLabResultsModal({ open, onClose, order, onResultsSaved }: P
                   <span>Referring / Prescribing Doctor</span>
                 </Label>
                 <Input
-                  value={referringDoctor || "Not Specified"}
-                  readOnly
-                  className="text-xs h-9 bg-muted/40 font-semibold text-foreground cursor-not-allowed"
+                  value={referringDoctor}
+                  onChange={(e) => setReferringDoctor(e.target.value)}
+                  placeholder="e.g. Dr. Name"
+                  className="text-xs h-9 font-semibold text-foreground"
                 />
               </div>
 
